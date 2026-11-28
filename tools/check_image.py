@@ -110,7 +110,7 @@ def verify_startup(data_directory):
                 GROWBOOK_DATA_DIR=str(data_directory),
                 GROWBOOK_SECRET_KEY=SYNTHETIC_SECRET,
                 GROWBOOK_ALLOWED_HOSTS="127.0.0.1",
-                GROWBOOK_TRUST_PROXY="false",
+                GROWBOOK_TRUSTED_PROXY="",
                 GROWBOOK_UPDATE_CHECK="false",
             ),
             stdout=subprocess.DEVNULL,

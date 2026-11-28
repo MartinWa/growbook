@@ -179,7 +179,7 @@ serializers the API uses, and a test fails when the committed file and the code 
 Regenerate it after changing the API:
 
 ```sh
-docker compose -f compose.development.yaml run --rm app \
+docker compose -f compose.development.yaml run --rm growbook \
   python manage.py api_schema --output docs/openapi.json
 ```
 

@@ -1,7 +1,7 @@
 {
   "name": "Growbook Linux",
   "dockerComposeFile": "../compose.development.yaml",
-  "service": "app",
+  "service": "growbook",
   "workspaceFolder": "/app",
   "remoteUser": "developer",
   "updateRemoteUserUID": false,

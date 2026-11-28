@@ -1,7 +1,7 @@
 # Windows remains the source/editing host; all runtime state lives on Linux storage.
 name: growbook-development
 services:
-  app:
+  growbook:
     build:
       context: .
       target: development

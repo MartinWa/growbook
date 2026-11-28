@@ -86,29 +86,32 @@ docker run --rm growbook:local python -c "import secrets; print(secrets.token_ur
 | `GROWBOOK_CURRENCY` | One display label for the whole instance: `SEK`, `EUR`, `USD`, `GBP`, `NOK` or `DKK`; defaults to `SEK`. An unknown label stops startup. |
 | `GROWBOOK_UPDATE_CHECK` | Check public stable release metadata; defaults to `true`. |
 | `GROWBOOK_MIGRATE_ON_START` | Apply pending migrations at startup; defaults to `true`. |
-| `GROWBOOK_TRUST_PROXY` | Set `true` behind a trusted HTTPS reverse proxy that sets `X-Forwarded-Proto` and `X-Forwarded-For`; defaults to `false`. |
-| `APP_UID`, `APP_GID` | Non-root numeric process IDs. |
+| `GROWBOOK_TRUSTED_PROXY` | Address of the trusted HTTPS reverse proxy that may set `X-Forwarded-Proto` and `X-Forwarded-For`, or `*` for any peer; empty (the default) trusts no proxy headers. |
+| `PUID`, `PGID` | Non-root numeric process IDs the container runs as, and that must own `APP_DATA_PATH`. |
 | `APP_DATA_PATH` | Absolute private directory on the application host's local filesystem. |
 | `PROXY_NETWORK` | Existing private Docker network used by the managed reverse proxy. |
 | `GROWBOOK_HOST_PORT` | Loopback port for a proxy running on the host; used only with `compose.host-port.yaml`. |
 
 Create the data directory and give the configured UID/GID access **before** starting
-containers. The image does not implement `PUID`/`PGID`. Compose mounts that directory at
+containers. Compose sets the process user from `PUID`/`PGID`; the image does not implement
+them itself. Compose mounts that directory at
 `/data`, sets production settings, uses a read-only root filesystem and temporary scratch
 storage, and limits log retention. Startup stops with the path and the ownership fix when
 the directory is not writable.
 
 Configure the existing reverse proxy to reach the application on container port `8000`
-over the private network, and set `GROWBOOK_TRUST_PROXY=true` when the proxy terminates
-HTTPS. The proxy must discard any visitor-supplied `X-Forwarded-Proto` and
+over the private network, and set `GROWBOOK_TRUSTED_PROXY` to the proxy's address (or
+`*`) when the proxy terminates HTTPS. The proxy must discard any visitor-supplied
+`X-Forwarded-Proto` and
 `X-Forwarded-For` value and set both itself: the scheme decides secure cookies and HTTPS
 redirects, and the server resolves the connection address from the client address header
 for the sign-in limit. Host and port forwarding headers are removed.
 
-Proxy trust applies to every peer that can reach the application port. Keep the port
-private and limit access to the trusted proxy and trusted network peers. With proxy trust
-disabled, forwarding headers are removed and cannot mark an HTTP request as HTTPS. Secure
-cookies and HTTPS redirects stay enabled in either mode.
+With `GROWBOOK_TRUSTED_PROXY=*` proxy trust applies to every peer that can reach the
+application port; a specific address trusts only that peer. Keep the port private and
+limit access to the trusted proxy and trusted network peers. With proxy trust disabled
+(the variable empty), forwarding headers are removed and cannot mark an HTTP request as
+HTTPS. Secure cookies and HTTPS redirects stay enabled in either mode.
 
 There are **no published host ports or bundled proxy** in `compose.yaml`. Keep access
 private through LAN/VPN and HTTPS; never add public DNS exposure or router port forwarding.
@@ -136,12 +139,13 @@ For a proxy installed on the host, such as a NAS proxy package or a native nginx
 publish the port on loopback with the optional override:
 
 ```sh
-APP_UID=1000 APP_GID=1000 APP_DATA_PATH=/var/lib/growbook-data PROXY_NETWORK=proxy \
+PUID=1000 PGID=1000 APP_DATA_PATH=/var/lib/growbook-data PROXY_NETWORK=proxy \
   docker compose -f compose.yaml -f compose.host-port.yaml up -d
 ```
 
 The override binds `127.0.0.1:${GROWBOOK_HOST_PORT:-8000}` and never `0.0.0.0`. Point the
-proxy at `http://127.0.0.1:8000` with `GROWBOOK_TRUST_PROXY=true`. A Caddy site block for
+proxy at `http://127.0.0.1:8000` and set `GROWBOOK_TRUSTED_PROXY` to the proxy's address
+(or `*`). A Caddy site block for
 the container pattern is:
 
 ```caddyfile
@@ -164,7 +168,8 @@ username, address and user agent: each counted failure updates that row's timest
 failure in the row ages out together one hour after the row's most recent counted failure,
 so a lockout can end sooner than the full hour. The address is the connection address:
 behind the proxy the server resolves it from the `X-Forwarded-For` value the trusted proxy
-sets when `GROWBOOK_TRUST_PROXY=true`, and the limit itself never reads a request header.
+sets when `GROWBOOK_TRUSTED_PROXY` names the proxy, and the limit itself never reads a
+request header.
 While a username and address are locked out, a sign-in POST is answered with a bare 429 page
 instead of the form.
 

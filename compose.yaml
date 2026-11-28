@@ -6,7 +6,7 @@ services:
     environment:
       DJANGO_SETTINGS_MODULE: growbook.settings.production
       GROWBOOK_DATA_DIR: /data
-    user: "${APP_UID:?Set a non-root APP_UID}:${APP_GID:?Set APP_GID}"
+    user: "${PUID:?Set a non-root PUID}:${PGID:?Set PGID}"
     volumes:
       - "${APP_DATA_PATH:?Set a host-local private data path}:/data"
     networks:

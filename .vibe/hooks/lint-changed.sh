@@ -57,7 +57,7 @@ if [ "${#ruff_cmd[@]}" -eq 0 ]; then
     [ -f compose.development.yaml ] || exit 0
     docker info >/dev/null 2>&1 || exit 0
     docker image inspect growbook:development >/dev/null 2>&1 || exit 0
-    ruff_cmd=(docker compose -f compose.development.yaml run --rm -T app ruff)
+    ruff_cmd=(docker compose -f compose.development.yaml run --rm -T growbook ruff)
 fi
 
 # ---- 3. Run the linter and format check on just those files. ----

@@ -16,7 +16,7 @@ def environment(tmp_path):
         GROWBOOK_SECRET_KEY="synthetic-production-test-key-" * 3,
         GROWBOOK_ALLOWED_HOSTS="garden.example.internal",
         GROWBOOK_DATA_DIR=str(tmp_path / "state"),
-        GROWBOOK_TRUST_PROXY="false",
+        GROWBOOK_TRUSTED_PROXY="",
     )
     return values
 
@@ -355,8 +355,7 @@ def test_server_migrates_before_serving_by_default(monkeypatch):
 
 
 def test_waitress_proxy_trust_is_off_by_default(monkeypatch):
-    monkeypatch.delenv("GROWBOOK_TRUST_PROXY", raising=False)
-    monkeypatch.setenv("GROWBOOK_TRUSTED_PROXY_IP", "192.0.2.10")
+    monkeypatch.delenv("GROWBOOK_TRUSTED_PROXY", raising=False)
     options = server_options()
     assert "trusted_proxy" not in options
     assert options["clear_untrusted_proxy_headers"] is True
@@ -364,18 +363,34 @@ def test_waitress_proxy_trust_is_off_by_default(monkeypatch):
     assert options["connection_limit"] == 20
 
 
-def test_waitress_trusts_proxy_scheme_and_client_address_without_a_proxy_ip(monkeypatch):
-    monkeypatch.setenv("GROWBOOK_TRUST_PROXY", "true")
-    monkeypatch.delenv("GROWBOOK_TRUSTED_PROXY_IP", raising=False)
+@pytest.mark.parametrize("trusted_proxy", ["*", "192.0.2.10"])
+def test_waitress_trusts_proxy_scheme_and_client_address_from_a_named_proxy(
+    monkeypatch, trusted_proxy
+):
+    monkeypatch.setenv("GROWBOOK_TRUSTED_PROXY", trusted_proxy)
     options = server_options()
-    assert options["trusted_proxy"] == "*"
+    assert options["trusted_proxy"] == trusted_proxy
     assert options["trusted_proxy_headers"] == {"x-forwarded-proto", "x-forwarded-for"}
     assert options["trusted_proxy_count"] == 1
     assert options["clear_untrusted_proxy_headers"] is True
 
 
-@pytest.mark.parametrize("trust_proxy", ["false", "true"])
-def test_production_proxy_requests_with_changing_peers(tmp_path, trust_proxy):
+@pytest.mark.parametrize("value", ["", "*", "192.0.2.10"])
+def test_production_forwarded_proto_trust_follows_the_named_proxy(tmp_path, value):
+    result = run_settings(
+        tmp_path,
+        "from django.conf import settings; print(settings.SECURE_PROXY_SSL_HEADER)",
+        GROWBOOK_TRUSTED_PROXY=value,
+    )
+    assert result.returncode == 0, result.stderr
+    if value:
+        assert "HTTP_X_FORWARDED_PROTO" in result.stdout
+    else:
+        assert result.stdout.strip() == "None"
+
+
+@pytest.mark.parametrize("trusted_proxy", ["", "*"])
+def test_production_proxy_requests_with_changing_peers(tmp_path, trusted_proxy):
     result = run_settings(
         tmp_path,
         """
@@ -461,8 +476,7 @@ finally:
     assert not thread.is_alive()
 print('production proxy requests verified')
 """,
-        GROWBOOK_TRUST_PROXY=trust_proxy,
-        GROWBOOK_TRUSTED_PROXY_IP="192.0.2.10",
+        GROWBOOK_TRUSTED_PROXY=trusted_proxy,
     )
     assert result.returncode == 0, result.stderr
     assert "production proxy requests verified" in result.stdout
