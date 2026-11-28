@@ -69,7 +69,7 @@ ownership settings are covered in
   sets when `GROWBOOK_TRUST_PROXY=true`, and the limit itself never reads a request header.
   While a username and address are locked out, a sign-in POST is answered with a bare 429 page
   instead of the form.
-- That row is the only authentication state in the database:
+- That row is the only authentication record Axes keeps under these settings:
   `AXES_ENABLE_ACCESS_FAILURE_LOG = False` keeps no per-attempt failure table, and
   `AXES_DISABLE_ACCESS_LOG = True` leaves no row for a successful sign-in. The row holds the
   failure count and the filtered request data Axes records; it is removed when it expires
@@ -78,6 +78,9 @@ ownership settings are covered in
   while a lockout is active can still contain it. Successful sign-ins are still logged: Axes
   emits an INFO event that the `axes` logger writes to the rotating container log, where
   failed attempts and lockouts appear as well.
+- This says nothing about the rest of the database: Django still stores sign-in sessions and
+  each account's `last_login` timestamp. The retention statement above covers Axes records
+  only.
 - The CSRF cookie stays readable by the application's own JavaScript
   (`CSRF_COOKIE_HTTPONLY` stays `False`) because `static/js/capture-actions.js` and
   `static/js/form-feedback.js` read the `csrftoken` cookie to send their requests. The

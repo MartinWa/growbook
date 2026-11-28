@@ -473,3 +473,37 @@ def test_a_renamed_file_is_scanned_after_it_is_edited(tmp_path, monkeypatch, cap
 
     assert hygiene.main([]) == 1
     assert "renamed.md:1: email address" in capsys.readouterr().out
+
+
+def test_an_address_at_the_end_of_a_sentence_is_reported(tmp_path, monkeypatch):
+    findings = hygiene.content_violations(
+        write(tmp_path, monkeypatch, "notes.md", f"mail me at {PRIVATE_ADDRESS}.\n")
+    )
+
+    assert findings == ["notes.md:1: email address"]
+
+
+def test_an_address_before_a_closing_parenthesis_is_reported(tmp_path, monkeypatch):
+    findings = hygiene.content_violations(
+        write(tmp_path, monkeypatch, "notes.md", f"an address ({PRIVATE_ADDRESS})\n")
+    )
+
+    assert findings == ["notes.md:1: email address"]
+
+
+def test_a_prefix_of_an_exempt_domain_is_not_exempt(tmp_path, monkeypatch):
+    reported = f"contact gardener@{'example'}.company\n"
+    assert hygiene.content_violations(write(tmp_path, monkeypatch, "notes.md", reported)) == [
+        "notes.md:1: email address"
+    ]
+
+    exempt = f"contact gardener@{'example'}.com\n"
+    assert hygiene.content_violations(write(tmp_path, monkeypatch, "notes.md", exempt)) == []
+
+
+def test_a_real_secret_after_a_placeholder_on_one_line_is_reported(tmp_path, monkeypatch):
+    line = f'SECRET_KEY = "{SYNTHETIC_SECRET}" API_KEY = "{"k" * 48}"\n'
+
+    findings = hygiene.content_violations(write(tmp_path, monkeypatch, "settings.py", line))
+
+    assert findings == ["settings.py:1: assigned secret"]

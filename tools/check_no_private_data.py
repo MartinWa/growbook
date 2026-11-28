@@ -91,8 +91,12 @@ CONTENT_PATTERNS = (
 WHOLE_LINE_PATTERNS = (("assigned secret", ASSIGNED_SECRET),)
 # RFC limits that bound the work done around each "@" instead of retrying the whole line.
 EMAIL_LOCAL_PART = re.compile(r"[A-Za-z0-9._%+-]{1,64}\Z")
-EMAIL_DOMAIN_PART = re.compile(r"[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}(?![A-Za-z0-9.-])")
-RESERVED_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "example.net", "example.invalid"})
+EMAIL_DOMAIN_CHARS = re.compile(r"[A-Za-z0-9.-]{1,255}")
+EMAIL_DOMAIN = re.compile(r"[A-Za-z0-9.-]{1,254}\.[A-Za-z]{2,24}\Z")
+# Sentence punctuation follows an address in prose and is not part of it.
+SENTENCE_TRAILERS = ".,;:!?)]}\"'>"
+# Exact names only: a prefix test would exempt a real domain such as example.company.
+EXEMPT_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "example.net", "example.invalid"})
 # A long line is scanned in overlapping windows so the work stays linear in its length.
 PATTERN_WINDOW_CHARS = 4096
 PATTERN_OVERLAP_CHARS = 256
@@ -269,6 +273,15 @@ def line_windows(line: str) -> Iterable[str]:
         start += PATTERN_WINDOW_CHARS
 
 
+def email_domain(line: str, start: int) -> str | None:
+    """Return the address domain after an "@", without sentence punctuation, or None."""
+    candidate = EMAIL_DOMAIN_CHARS.match(line, start)
+    if candidate is None:
+        return None
+    domain = candidate.group(0).rstrip(SENTENCE_TRAILERS)
+    return domain if EMAIL_DOMAIN.match(domain) else None
+
+
 def has_email_address(line: str) -> bool:
     """Check each "@" against its local part and domain instead of retrying the line."""
     start = 0
@@ -277,8 +290,8 @@ def has_email_address(line: str) -> bool:
         local = line[max(0, at - 64) : at]
         if not EMAIL_LOCAL_PART.search(local):
             continue
-        domain = EMAIL_DOMAIN_PART.match(line, at + 1)
-        if domain and domain.group(0).lower() not in RESERVED_EMAIL_DOMAINS:
+        domain = email_domain(line, at + 1)
+        if domain and domain.lower() not in EXEMPT_EMAIL_DOMAINS:
             return True
     return False
 
@@ -292,9 +305,11 @@ def scan_line(path: str, number: int, line: str) -> list[str]:
             if pattern.search(window):
                 labels.append(label)
     for label, pattern in WHOLE_LINE_PATTERNS:
-        match = pattern.search(line)
-        if match and not PLACEHOLDER_CHECKS.get(label, lambda _match: False)(match):
+        for match in pattern.finditer(line):
+            if PLACEHOLDER_CHECKS.get(label, lambda _match: False)(match):
+                continue
             labels.append(label)
+            break
     if has_email_address(line):
         labels.append("email address")
     findings = []
