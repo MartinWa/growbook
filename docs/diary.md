@@ -53,8 +53,8 @@ year, area, crop, variety and planting filters combine, and paging keeps them.
 
 - A planting filter also matches its crop, variety and area. An area filter includes child
   areas. Results are deduplicated.
-- Search matching follows the same rules as the registers:
-  [Search and archive](garden-registers.md#search-and-archive).
+- Search matches literal substrings after Unicode normalization and casefolding.
+  Diacritics and internal whitespace are significant.
 - With JavaScript, search applies after a short pause or Enter, other filters apply on
   change, chips remove single filters, and Back restores the filter URL and results. A
   failed request keeps the current results and offers **Retry**. Filtering never clears an

@@ -86,7 +86,7 @@ docker run --rm growbook:local python -c "import secrets; print(secrets.token_ur
 | `GROWBOOK_CURRENCY` | One display label for the whole instance: `SEK`, `EUR`, `USD`, `GBP`, `NOK` or `DKK`; defaults to `SEK`. An unknown label stops startup. |
 | `GROWBOOK_UPDATE_CHECK` | Check public stable release metadata; defaults to `true`. |
 | `GROWBOOK_MIGRATE_ON_START` | Apply pending migrations at startup; defaults to `true`. |
-| `GROWBOOK_TRUSTED_PROXY` | Address of the trusted HTTPS reverse proxy that may set `X-Forwarded-Proto` and `X-Forwarded-For`, or `*` for any peer; empty (the default) trusts no proxy headers. |
+| `GROWBOOK_TRUSTED_PROXY` | TCP peer IP seen by Waitress inside the container, or `*` for any peer. An empty value (the default) disables proxy header trust. |
 | `PUID`, `PGID` | Non-root numeric process IDs the container runs as, and that must own `APP_DATA_PATH`. |
 | `APP_DATA_PATH` | Absolute private directory on the application host's local filesystem. |
 | `PROXY_NETWORK` | Existing private Docker network used by the managed reverse proxy. |
@@ -100,12 +100,11 @@ storage, and limits log retention. Startup stops with the path and the ownership
 the directory is not writable.
 
 Configure the existing reverse proxy to reach the application on container port `8000`
-over the private network, and set `GROWBOOK_TRUSTED_PROXY` to the proxy's address (or
-`*`) when the proxy terminates HTTPS. The proxy must discard any visitor-supplied
-`X-Forwarded-Proto` and
-`X-Forwarded-For` value and set both itself: the scheme decides secure cookies and HTTPS
-redirects, and the server resolves the connection address from the client address header
-for the sign-in limit. Host and port forwarding headers are removed.
+over the private network. When the proxy terminates HTTPS, set `GROWBOOK_TRUSTED_PROXY`
+as described below. The proxy must discard visitor-supplied `X-Forwarded-Proto` and
+`X-Forwarded-For` values and set both itself. Waitress uses those headers to recognize
+HTTPS and resolve the client address for the sign-in limit. It removes host and port
+forwarding headers.
 
 With `GROWBOOK_TRUSTED_PROXY=*` proxy trust applies to every peer that can reach the
 application port; a specific address trusts only that peer. Keep the port private and
@@ -122,7 +121,8 @@ limiting of its own; see [Sign-in rate limiting](#sign-in-rate-limiting).
 #### Proxy in a container (default)
 
 Compose attaches the application to the existing private proxy network named by
-`PROXY_NETWORK`, so the proxy container forwards to the `growbook` service on port `8000`:
+`PROXY_NETWORK`. Point the proxy at `http://growbook:8000` and set
+`GROWBOOK_TRUSTED_PROXY` to the proxy container's IP on that network.
 
 ```nginx
 location / {
@@ -143,10 +143,12 @@ PUID=1000 PGID=1000 APP_DATA_PATH=/var/lib/growbook-data PROXY_NETWORK=proxy \
   docker compose -f compose.yaml -f compose.host-port.yaml up -d
 ```
 
-The override binds `127.0.0.1:${GROWBOOK_HOST_PORT:-8000}` and never `0.0.0.0`. Point the
-proxy at `http://127.0.0.1:8000` and set `GROWBOOK_TRUSTED_PROXY` to the proxy's address
-(or `*`). A Caddy site block for
-the container pattern is:
+The override binds only to `127.0.0.1:${GROWBOOK_HOST_PORT:-8000}`. With the default port,
+point the proxy at `http://127.0.0.1:8000`. Set `GROWBOOK_TRUSTED_PROXY` to the TCP peer IP
+that Waitress sees inside the container. When Docker forwards the connection from the
+bridge gateway, use the gateway IP on that Docker network.
+
+This Caddy site block uses the container network.
 
 ```caddyfile
 garden.example.internal {

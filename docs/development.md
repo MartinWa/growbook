@@ -12,6 +12,10 @@ Windows. Use PowerShell from the repository root; neither a WSL checkout nor a W
 is required. Application execution and tests are supported in the Linux images, sharing
 production's pinned Python, SQLite and decoder-only image libraries.
 
+If you previously ran the development service as `app`, run
+`docker compose -f compose.development.yaml down --remove-orphans` once before starting
+`growbook`. This frees port `8000` if the old container is still running.
+
 ```powershell
 docker version
 docker compose -f compose.development.yaml build growbook
