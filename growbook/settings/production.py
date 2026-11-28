@@ -6,7 +6,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
-from .base import env_bool, env_list
+from .base import env_list
 
 
 def read_secret_key():
@@ -45,6 +45,12 @@ SECURE_SSL_REDIRECT = True
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = False
 SECURE_HSTS_PRELOAD = False
+
+
+def proxy_ssl_header(trusted_proxy: str) -> tuple[str, str] | None:
+    # Trust the forwarded scheme only when a proxy is named; empty trusts nobody.
+    return ("HTTP_X_FORWARDED_PROTO", "https") if trusted_proxy.strip() else None
+
+
 # Enable only behind a trusted proxy that replaces this header on a private network.
-if env_bool("GROWBOOK_TRUST_PROXY"):
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_PROXY_SSL_HEADER = proxy_ssl_header(os.environ.get("GROWBOOK_TRUSTED_PROXY", ""))

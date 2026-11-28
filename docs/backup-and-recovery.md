@@ -1,4 +1,4 @@
-# Operational backup and recovery
+# Backup and recovery
 
 This is the canonical procedure for the backup, verification, restore and cleanup
 commands. Keep operational instructions on this page rather than maintaining duplicate
@@ -32,7 +32,7 @@ the [container setup](development.md#container-development), the generated devel
 be used instead of the example operator configuration:
 
 ```sh
-docker compose -f compose.development.yaml run --rm app python manage.py backup_garden /state/backups/example-001 --config /state/development/.development-secret
+docker compose -f compose.development.yaml run --rm growbook python manage.py backup_garden /state/backups/example-001 --config /state/development/.development-secret
 ```
 
 That includes only the local secret; supply any additional configuration required

@@ -17,12 +17,13 @@ def server_options():
         "max_request_body_size": 85_000_000,
         "clear_untrusted_proxy_headers": True,
     }
-    if os.environ.get("GROWBOOK_TRUST_PROXY", "false").lower() in {"true", "1"}:
-        # The private network and a proxy that sets these headers establish trust.
+    trusted_proxy = os.environ.get("GROWBOOK_TRUSTED_PROXY", "").strip()
+    if trusted_proxy:
+        # The named proxy address (or "*") and the private network establish trust.
         # Waitress resolves REMOTE_ADDR from the client address header, which the
         # per-address sign-in limit reads instead of trusting a request header itself.
         options.update(
-            trusted_proxy="*",
+            trusted_proxy=trusted_proxy,
             trusted_proxy_count=1,
             trusted_proxy_headers={"x-forwarded-proto", "x-forwarded-for"},
         )
@@ -74,7 +75,7 @@ def verify_data_directory():
     except OSError as exc:
         raise ImproperlyConfigured(
             f"Data directory {directory} is not writable: {exc}. The configured non-root user "
-            "must own it, for example `sudo chown <APP_UID>:<APP_GID> <APP_DATA_PATH>`."
+            "must own it, for example `sudo chown <PUID>:<PGID> <APP_DATA_PATH>`."
         ) from exc
 
 

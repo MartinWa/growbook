@@ -86,40 +86,43 @@ docker run --rm growbook:local python -c "import secrets; print(secrets.token_ur
 | `GROWBOOK_CURRENCY` | One display label for the whole instance: `SEK`, `EUR`, `USD`, `GBP`, `NOK` or `DKK`; defaults to `SEK`. An unknown label stops startup. |
 | `GROWBOOK_UPDATE_CHECK` | Check public stable release metadata; defaults to `true`. |
 | `GROWBOOK_MIGRATE_ON_START` | Apply pending migrations at startup; defaults to `true`. |
-| `GROWBOOK_TRUST_PROXY` | Set `true` behind a trusted HTTPS reverse proxy that sets `X-Forwarded-Proto` and `X-Forwarded-For`; defaults to `false`. |
-| `APP_UID`, `APP_GID` | Non-root numeric process IDs. |
+| `GROWBOOK_TRUSTED_PROXY` | TCP peer IP seen by Waitress inside the container, or `*` for any peer. An empty value (the default) disables proxy header trust. |
+| `PUID`, `PGID` | Non-root numeric process IDs the container runs as, and that must own `APP_DATA_PATH`. |
 | `APP_DATA_PATH` | Absolute private directory on the application host's local filesystem. |
 | `PROXY_NETWORK` | Existing private Docker network used by the managed reverse proxy. |
 | `GROWBOOK_HOST_PORT` | Loopback port for a proxy running on the host; used only with `compose.host-port.yaml`. |
 
 Create the data directory and give the configured UID/GID access **before** starting
-containers. The image does not implement `PUID`/`PGID`. Compose mounts that directory at
+containers. Compose sets the process user from `PUID`/`PGID`; the image does not implement
+them itself. Compose mounts that directory at
 `/data`, sets production settings, uses a read-only root filesystem and temporary scratch
 storage, and limits log retention. Startup stops with the path and the ownership fix when
 the directory is not writable.
 
 Configure the existing reverse proxy to reach the application on container port `8000`
-over the private network, and set `GROWBOOK_TRUST_PROXY=true` when the proxy terminates
-HTTPS. The proxy must discard any visitor-supplied `X-Forwarded-Proto` and
-`X-Forwarded-For` value and set both itself: the scheme decides secure cookies and HTTPS
-redirects, and the server resolves the connection address from the client address header
-for the sign-in limit. Host and port forwarding headers are removed.
+over the private network. When the proxy terminates HTTPS, set `GROWBOOK_TRUSTED_PROXY`
+as described below. The proxy must discard visitor-supplied `X-Forwarded-Proto` and
+`X-Forwarded-For` values and set both itself. Waitress uses those headers to recognize
+HTTPS and resolve the client address for the sign-in limit. It removes host and port
+forwarding headers.
 
-Proxy trust applies to every peer that can reach the application port. Keep the port
-private and limit access to the trusted proxy and trusted network peers. With proxy trust
-disabled, forwarding headers are removed and cannot mark an HTTP request as HTTPS. Secure
-cookies and HTTPS redirects stay enabled in either mode.
+With `GROWBOOK_TRUSTED_PROXY=*` proxy trust applies to every peer that can reach the
+application port; a specific address trusts only that peer. Keep the port private and
+limit access to the trusted proxy and trusted network peers. With proxy trust disabled
+(the variable empty), forwarding headers are removed and cannot mark an HTTP request as
+HTTPS. Secure cookies and HTTPS redirects stay enabled in either mode.
 
 There are **no published host ports or bundled proxy** in `compose.yaml`. Keep access
 private through LAN/VPN and HTTPS; never add public DNS exposure or router port forwarding.
 Sign-in attempts are limited by the application itself, per username and connection
 address, which the server resolves from the proxy header, so the proxy needs no rate
-limiting of its own; see [Access and privacy](administration.md#access-and-privacy).
+limiting of its own; see [Sign-in rate limiting](#sign-in-rate-limiting).
 
 #### Proxy in a container (default)
 
 Compose attaches the application to the existing private proxy network named by
-`PROXY_NETWORK`, so the proxy container forwards to the `growbook` service on port `8000`:
+`PROXY_NETWORK`. Point the proxy at `http://growbook:8000` and set
+`GROWBOOK_TRUSTED_PROXY` to the proxy container's IP on that network.
 
 ```nginx
 location / {
@@ -136,13 +139,16 @@ For a proxy installed on the host, such as a NAS proxy package or a native nginx
 publish the port on loopback with the optional override:
 
 ```sh
-APP_UID=1000 APP_GID=1000 APP_DATA_PATH=/var/lib/growbook-data PROXY_NETWORK=proxy \
+PUID=1000 PGID=1000 APP_DATA_PATH=/var/lib/growbook-data PROXY_NETWORK=proxy \
   docker compose -f compose.yaml -f compose.host-port.yaml up -d
 ```
 
-The override binds `127.0.0.1:${GROWBOOK_HOST_PORT:-8000}` and never `0.0.0.0`. Point the
-proxy at `http://127.0.0.1:8000` with `GROWBOOK_TRUST_PROXY=true`. A Caddy site block for
-the container pattern is:
+The override binds only to `127.0.0.1:${GROWBOOK_HOST_PORT:-8000}`. With the default port,
+point the proxy at `http://127.0.0.1:8000`. Set `GROWBOOK_TRUSTED_PROXY` to the TCP peer IP
+that Waitress sees inside the container. When Docker forwards the connection from the
+bridge gateway, use the gateway IP on that Docker network.
+
+This Caddy site block uses the container network.
 
 ```caddyfile
 garden.example.internal {
@@ -152,6 +158,41 @@ garden.example.internal {
 
 A host-run Caddy uses `reverse_proxy 127.0.0.1:8000` instead; nginx and Traefik need
 `X-Forwarded-Proto` set explicitly, while Caddy forwards it on its own.
+
+#### Sign-in rate limiting
+
+Repeated sign-in failures are limited in the application, not in the proxy: five failures
+for the same username from the same connection address lock that pair out of the sign-in
+page and **Operator** for up to one hour, and a successful sign-in clears the count. Every
+address is counted separately, so a stranger failing sign-ins cannot lock the account owner
+out, and a retry while locked out does not restart the cooloff. Counting keeps one row per
+username, address and user agent: each counted failure updates that row's timestamp, every
+failure in the row ages out together one hour after the row's most recent counted failure,
+so a lockout can end sooner than the full hour. The address is the connection address:
+behind the proxy the server resolves it from the `X-Forwarded-For` value the trusted proxy
+sets when `GROWBOOK_TRUSTED_PROXY` names the proxy, and the limit itself never reads a
+request header.
+While a username and address are locked out, a sign-in POST is answered with a bare 429 page
+instead of the form.
+
+That row is the only authentication record Axes keeps under these settings:
+`AXES_ENABLE_ACCESS_FAILURE_LOG = False` keeps no per-attempt failure table, and
+`AXES_DISABLE_ACCESS_LOG = True` leaves no row for a successful sign-in. The row holds the
+failure count and the filtered request data Axes records; it is removed when it expires
+during later authentication activity, or earlier with `manage.py axes_reset`
+(`axes_reset_username` and `axes_reset_ip` for one account or address), so a backup taken
+while a lockout is active can still contain it. Successful sign-ins are still logged: Axes
+emits an INFO event that the `axes` logger writes to the rotating container log, where
+failed attempts and lockouts appear as well.
+
+This says nothing about the rest of the database: Django still stores sign-in sessions and
+each account's `last_login` timestamp. The retention statement above covers Axes records
+only.
+
+The CSRF cookie stays readable by the application's own JavaScript
+(`CSRF_COOKIE_HTTPONLY` stays `False`) because `static/js/capture-actions.js` and
+`static/js/form-feedback.js` read the `csrftoken` cookie to send their requests. The
+session cookie keeps `HttpOnly`, and the content security policy keeps other scripts out.
 
 ### Initialize and start
 

@@ -1,4 +1,4 @@
-# Development, CI and releases
+# Development
 
 Developer guide: local checks, browser tests, styles, interface foundations, workflow
 audits, dependency updates and release publishing. Deployment procedures are in the
@@ -12,11 +12,15 @@ Windows. Use PowerShell from the repository root; neither a WSL checkout nor a W
 is required. Application execution and tests are supported in the Linux images, sharing
 production's pinned Python, SQLite and decoder-only image libraries.
 
+If you previously ran the development service as `app`, run
+`docker compose -f compose.development.yaml down --remove-orphans` once before starting
+`growbook`. This frees port `8000` if the old container is still running.
+
 ```powershell
 docker version
-docker compose -f compose.development.yaml build app
-docker compose -f compose.development.yaml up -d app
-docker compose -f compose.development.yaml logs --follow --tail=50 app
+docker compose -f compose.development.yaml build growbook
+docker compose -f compose.development.yaml up -d growbook
+docker compose -f compose.development.yaml logs --follow --tail=50 growbook
 ```
 
 Wait until the logs show **Starting development server at** before creating the first
@@ -24,7 +28,7 @@ account; detached startup returns before migrations finish. Press Ctrl+C to stop
 the logs (the container keeps running), then run:
 
 ```powershell
-docker compose -f compose.development.yaml exec app python manage.py createsuperuser
+docker compose -f compose.development.yaml exec growbook python manage.py createsuperuser
 ```
 
 Open **http://127.0.0.1:8000/**. Startup compiles translations, applies migrations and
@@ -58,7 +62,7 @@ launcher logic on Linux. These checks do not claim Windows application runtime s
 For a Linux terminal without rebuilding:
 
 ```powershell
-docker compose -f compose.development.yaml exec app bash
+docker compose -f compose.development.yaml exec growbook bash
 ```
 
 Alternatively install VS Code's **Dev Containers** extension and choose **Dev Containers:
@@ -98,12 +102,12 @@ belong in source control.
 ## Test and check
 
 ```powershell
-docker compose -f compose.development.yaml run --rm app python tools/run_tests.py -q
-docker compose -f compose.development.yaml run --rm app ruff check .
-docker compose -f compose.development.yaml run --rm app ruff format --check .
-docker compose -f compose.development.yaml run --rm app python tools/check_no_private_data.py
-docker compose -f compose.development.yaml run --rm app python manage.py check --database default
-docker compose -f compose.development.yaml run --rm app python manage.py makemigrations --check --dry-run
+docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q
+docker compose -f compose.development.yaml run --rm growbook ruff check .
+docker compose -f compose.development.yaml run --rm growbook ruff format --check .
+docker compose -f compose.development.yaml run --rm growbook python tools/check_no_private_data.py
+docker compose -f compose.development.yaml run --rm growbook python manage.py check --database default
+docker compose -f compose.development.yaml run --rm growbook python manage.py makemigrations --check --dry-run
 ```
 
 `tools/check_no_private_data.py` fails when a tracked file name or a tracked file's text
@@ -123,7 +127,7 @@ message outside one. Add `--untracked` to also scan the files git reports as unt
 ignored, which catches a new private file before it is added to the index:
 
 ```powershell
-docker compose -f compose.development.yaml run --rm app python tools/check_no_private_data.py --untracked
+docker compose -f compose.development.yaml run --rm growbook python tools/check_no_private_data.py --untracked
 ```
 
 The two Ruff invocations may also run on the Windows editing host when the same pinned
@@ -195,7 +199,7 @@ and the servers stop when the suite finishes or is interrupted. Run the full bro
 separately:
 
 ```powershell
-docker compose -f compose.development.yaml run --rm app python tools/run_tests.py -q -m browser -n 4 --dist worksteal
+docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q -m browser -n 4 --dist worksteal
 ```
 
 Use `-n 2` on machines with limited resources, or omit `-n` for serial debugging. File

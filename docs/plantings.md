@@ -80,8 +80,7 @@ and other milestones. Each member of a batch has its own events.
   change the growing year, the cycle status or each other.
 - Repeated event types are allowed. Events can be edited and deleted, with confirmation for
   deletion.
-- Events appear in the [calendar](calendar.md): an event with only a planned date shows as
-  planned on that date, and an event with an actual date moves there and shows as done.
+- Events appear in the [calendar](calendar.md#what-appears).
 - Starting a planting while writing a diary observation can record its first event in the
   same save; see [Diary](diary.md#planting-actions-while-writing).
 

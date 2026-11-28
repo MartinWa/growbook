@@ -107,6 +107,5 @@ notes and other fields are not searched.
 - Deletion and archive actions return to the page you came from, with its category, search
   and archive filters kept, including when the last visible record is removed.
 
-Photos on varieties and areas are added and maintained through editing; captions and order
-are edited per photo and deletion requires confirmation. See
+Photos on varieties and areas are added and maintained through editing; see
 [Photos](getting-started.md#photos).

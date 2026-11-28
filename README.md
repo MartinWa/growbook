@@ -77,34 +77,26 @@ service on port `8000`, and sign in through the HTTPS hostname.
 
 For using the garden:
 
-- [Getting started](docs/getting-started.md) — signing in, seasons, saving and retries,
-  unsaved writing, photos and limits
-- [Diary](docs/diary.md) — observations, tags, filters, planting actions while writing
-- [Calendar](docs/calendar.md) — the read-only month of planting events and chosen
-  observations
-- [Growing areas, crops and varieties](docs/garden-registers.md) — registers, categories,
-  search, archive and deletion rules
-- [Plantings](docs/plantings.md) — batches, statuses, growing years, events, histories
-- [Economy](docs/economy.md) — purchases, allocations, equipment, cost per plant, sales
-- [API](docs/api.md) — JSON access (reads and validated writes) with a bearer token you create and revoke
-  yourself
+- [Getting started](docs/getting-started.md)
+- [Diary](docs/diary.md)
+- [Calendar](docs/calendar.md)
+- [Growing areas, crops and varieties](docs/garden-registers.md)
+- [Plantings](docs/plantings.md)
+- [Economy](docs/economy.md)
+- [API](docs/api.md)
 
 For running an installation:
 
-- [Administration](docs/administration.md) — accounts and roles, first-run checklist,
-  privacy, data safety, upgrades
-- [Deployment](docs/deployment.md) — Docker, configuration, reverse proxy, SQLite runtime
-- [Backup and recovery](docs/backup-and-recovery.md) — backup, verification, restore and
-  orphan cleanup
+- [Administration](docs/administration.md)
+- [Deployment](docs/deployment.md)
+- [Backup and recovery](docs/backup-and-recovery.md)
 
 For contributing:
 
-- [Development](docs/development.md) — container setup, tests, browser suite, styles,
-  interface foundations, CI, dependencies and releases
+- [Development](docs/development.md)
 - [Contributing](CONTRIBUTING.md), the [CLA](CLA.md) and the
   [security policy](SECURITY.md)
-- [Third-party notices](third_party/README.md) — dependency licensing and native build
-  provenance
+- [Third-party notices](third_party/README.md)
 
 ## License
 

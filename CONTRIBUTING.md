@@ -39,10 +39,10 @@ editing and PowerShell launchers and never executes application code. Run the
 behavior.
 
 ```sh
-docker compose -f compose.development.yaml run --rm app python tools/run_tests.py -q
-docker compose -f compose.development.yaml run --rm app ruff check .
-docker compose -f compose.development.yaml run --rm app ruff format --check .
-docker compose -f compose.development.yaml run --rm app python manage.py makemigrations --check --dry-run
+docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q
+docker compose -f compose.development.yaml run --rm growbook ruff check .
+docker compose -f compose.development.yaml run --rm growbook ruff format --check .
+docker compose -f compose.development.yaml run --rm growbook python manage.py makemigrations --check --dry-run
 ```
 
 ## Contributor agreement

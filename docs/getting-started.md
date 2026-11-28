@@ -2,7 +2,7 @@
 
 Growbook is a private, self-hosted garden diary with registers for areas, crops and
 varieties, planting plans and a growing-cost overview. One installation is one shared
-garden: every active account can read everything and add records.
+garden — see [Accounts and roles](administration.md#accounts-and-roles).
 
 - [Install and first sign-in](deployment.md#initialize-and-start) is in the deployment
   guide, together with [accounts and roles](administration.md#accounts-and-roles).
@@ -104,12 +104,9 @@ skip the check. The check contacts GitHub from the server and can be disabled; s
 
 ## Limits worth knowing
 
-- **One shared garden.** Every active account reads all entries, records, photos and
-  original downloads and maintains the registers; only an entry's author or an active
-  administrator may edit or delete that entry. Roles are in
-  [Administration](administration.md#accounts-and-roles).
-- **Private by design.** Installations are meant for LAN or VPN access over HTTPS, not
-  public Internet exposure. Verify a backup and a clean restore before recording real
+- **One shared garden.** Accounts, roles and access are in
+  [Accounts and roles](administration.md#accounts-and-roles).
+- **Private by design.** Verify a backup and a clean restore before recording real
   data; see [Backup and recovery](backup-and-recovery.md).
 - **No portable export.** A backup restores an installation; it does not move garden data
   into another one.

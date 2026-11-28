@@ -111,8 +111,9 @@ upgrades, and verify a backup and clean restore as described in the
 
 - Keep the installation private: HTTPS through an existing managed reverse proxy, with
   no published ports, public DNS or router forwarding.
-- Run as a configured non-root user; `PUID`/`PGID` are not implemented. Keep hostnames,
-  proxy and volume paths and user/group IDs in untracked configuration.
+- Run as a configured non-root user; Compose reads `PUID`/`PGID` for the process user and
+  the image does not implement them itself. Keep hostnames, proxy and volume paths and
+  user/group IDs in untracked configuration.
 - Pin tested dependency versions and image inputs; limit log retention.
 - Do not suppress the W005/W021 warnings from production `check --deploy`; see
   [Initialize and start](docs/deployment.md#initialize-and-start).

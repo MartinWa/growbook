@@ -1,4 +1,4 @@
-# API access
+# API
 
 GrowBook can serve the garden as JSON to another tool on the same private network,
 authenticated with a bearer token that you create and revoke yourself. A bearer token
@@ -179,7 +179,7 @@ serializers the API uses, and a test fails when the committed file and the code 
 Regenerate it after changing the API:
 
 ```sh
-docker compose -f compose.development.yaml run --rm app \
+docker compose -f compose.development.yaml run --rm growbook \
   python manage.py api_schema --output docs/openapi.json
 ```
 
