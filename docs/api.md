@@ -1,4 +1,4 @@
-# API access
+# API
 
 GrowBook can serve the garden as JSON to another tool on the same private network,
 authenticated with a bearer token that you create and revoke yourself. A bearer token

@@ -1,4 +1,4 @@
-# Development, CI and releases
+# Development
 
 Developer guide: local checks, browser tests, styles, interface foundations, workflow
 audits, dependency updates and release publishing. Deployment procedures are in the

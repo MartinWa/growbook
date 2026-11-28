@@ -1,4 +1,4 @@
-# Operational backup and recovery
+# Backup and recovery
 
 This is the canonical procedure for the backup, verification, restore and cleanup
 commands. Keep operational instructions on this page rather than maintaining duplicate

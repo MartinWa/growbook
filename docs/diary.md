@@ -18,11 +18,8 @@ retries, unsaved writing and photo limits — is in [Getting started](getting-st
   growing area, crop or variety.
 - **Link to a planting** optionally performs one planting action in the same save; see
   [Planting actions while writing](#planting-actions-while-writing).
-- **Show in calendar** adds the observation to the [calendar](calendar.md). It is off by
-  default, because planting events already appear there. When a ticked observation records
-  a planting event in the same save, the calendar shows one item for both and places it on
-  the event's date. An observation tagged with a planting but not linked to an event is
-  shown with that planting's single event on the observation's own date.
+- **Show in calendar** adds the observation to the [calendar](calendar.md#what-appears);
+  it is off by default, because planting events already appear there.
 - **Save observation** confirms the save, clears the composer and refreshes the list with
   the current filters. A failed save keeps the draft and selected photos.
 
@@ -56,9 +53,8 @@ year, area, crop, variety and planting filters combine, and paging keeps them.
 
 - A planting filter also matches its crop, variety and area. An area filter includes child
   areas. Results are deduplicated.
-- Search is a literal substring match after Unicode normalization and casefolding. Case is
-  ignored and diacritics are significant. Captions, author names and linked record names
-  are not searched.
+- Search matching follows the same rules as the registers:
+  [Search and archive](garden-registers.md#search-and-archive).
 - With JavaScript, search applies after a short pause or Enter, other filters apply on
   change, chips remove single filters, and Back restores the filter URL and results. A
   failed request keeps the current results and offers **Retry**. Filtering never clears an
@@ -103,8 +99,9 @@ on entries you may change.
   observation's own calendar item; an event it created keeps its place.
 - Deleting requires confirmation and permanently removes the title, note, links and photos,
   including private originals. Linked registers and plantings, and their photos, remain.
-- Photo captions and order are edited from the observation page, where editors also delete
-  a photo with confirmation. A photo-only observation must keep one photo; add a note
+- Photo captions and order are maintained as described in
+  [Photos](getting-started.md#photos); editors also delete a photo from the observation
+  page with confirmation. A photo-only observation must keep one photo; add a note
   before removing the last one.
 - Record details and histories show the latest linked observations with a count and a link
   to the filtered diary.
