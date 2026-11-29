@@ -1412,6 +1412,75 @@ def test_a_replay_leaves_out_the_rows_a_later_save_added(page, live_server, user
     assert database(lambda: entry.events.count()) == 3
 
 
+def test_reloading_the_same_draft_twice_keeps_the_rows_it_repeats(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        plantings = [
+            create_planting(actor=user, crop=crop, start_year=2026, label=label).record
+            for label in ("Synthetic first", "Synthetic second", "Synthetic third")
+        ]
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(plantings[0].pk,), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry, plantings
+
+    entry, plantings = database(seed)
+    second, third = plantings[1], plantings[2]
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-1-planting"]').select_option(str(second.pk))
+    page.locator('[name="event-row-1-kind"]').select_option("other")
+    page.locator('[name="event-row-1-actual_date"]').fill("2026-02-02")
+    page.locator('[name="event-row-1-note"]').fill("Added synthetic event")
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+
+    other = page.context.new_page()
+    try:
+        other.goto(live_server.url + entry.get_absolute_url() + "edit/")
+        ready(other)
+        other.locator('[name="event-row-2-planting"]').select_option(str(third.pk))
+        other.locator('[name="event-row-2-kind"]').select_option("other")
+        other.locator('[name="event-row-2-actual_date"]').fill("2026-03-03")
+        other.locator('[name="event-row-2-note"]').fill("Added synthetic second event")
+        other.locator('#entry-form button[type="submit"]').click()
+        expect(other).to_have_url(live_server.url + entry.get_absolute_url())
+    finally:
+        other.close()
+
+    page.reload()
+    ready(page)
+    expect(page.locator('[name="event-row-TOTAL_FORMS"]')).to_have_value("2")
+    page.reload()
+    ready(page)
+    # Closing the page stores the draft again: the row the other save rendered is not part of
+    # the submission this draft repeats, so a second reload still repeats two rows.
+    expect(page.locator('[name="event-row-TOTAL_FORMS"]')).to_have_value("2")
+    stored = next(iter(drafts(page).values()))
+    assert not [name for name in stored["fields"] if name.startswith("event-row-2-")]
+    assert token(page) == key
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(DiaryEditSubmission.objects.count) == 2
+    assert database(lambda: entry.events.count()) == 3
+
+
 def test_a_draft_from_the_old_capture_field_selects_the_new_planting(page, live_server, user):
     def seed():
         crop, _variety = planting_choices(user)

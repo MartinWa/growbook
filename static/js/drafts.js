@@ -192,6 +192,16 @@
       discard.hidden = !announced;
       updateWarning();
     }
+    function persisted(allowed) {
+      // Only the rows inside the submission's own count belong to the edit it repeats. A row
+      // a later save rendered is outside it, and storing it would turn the next reload's
+      // identical retry into a different one.
+      const count = kind === "entry" ? Number(totals?.value || 0) : Infinity;
+      return name => {
+        const index = rowIndex.exec(name)?.[1];
+        return allowed(name) && (index === undefined || Number(index) < count);
+      };
+    }
     function persist(force = false) {
       if (restoring || loggedOut || confirmed) return;
       update();
@@ -203,8 +213,8 @@
         uploads.camera = counts.camera;
         uploads.library = Math.max(counts.camera + counts.library, (expectedUploads.camera || 0) + (expectedUploads.library || 0)) - counts.camera;
       }
-      const draft = {version: 1, identity, user, fields: values(form, allowField), tokens: values(form, allowToken),
-        uploads, attempted, unsaved: state.dirty};
+      const draft = {version: 1, identity, user, fields: values(form, persisted(allowField)),
+        tokens: values(form, persisted(allowToken)), uploads, attempted, unsaved: state.dirty};
       // Preserve old writing while also recovering new work on the current server values.
       if (archived.length) draft.previous = archived;
       const serialized = JSON.stringify(draft);
