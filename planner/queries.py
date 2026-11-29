@@ -12,7 +12,7 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
 from core.weeks import first_weekday
-from diary.models import DiaryEntry, DiaryLink
+from diary.models import DiaryEntry, DiaryEntryEvent, DiaryLink
 from garden.models import GrowingArea, PlantingEvent
 from garden.queries import descendant_ids
 
@@ -368,21 +368,27 @@ def month_items(year, month, *, area=None, crop=None, variety=None, planting=Non
         entries = (
             entry_queryset(**filters)
             .filter(show_in_calendar=True, date__range=(start, end))
-            # Every event an entry recorded comes with the entries, so a full month keeps a
-            # fixed query count and no inference can take an event another entry recorded.
-            .prefetch_related(ENTRY_LINKS, "events")
+            .prefetch_related(ENTRY_LINKS)
             .order_by("date", "created_at", "pk")
         )
-        claimed = set()
+        # Every event an observation recorded is reserved, including the events of one that
+        # is not shown, so an inference can never take an event from the save that made it.
+        recorded = defaultdict(list)
+        for entry_id, event_id in (
+            DiaryEntryEvent.objects.filter(event_id__in=by_event.keys())
+            .order_by("id")
+            .values_list("entry_id", "event_id")
+        ):
+            recorded[entry_id].append(event_id)
+        claimed = {event_id for event_ids in recorded.values() for event_id in event_ids}
         inferred = []
         # Recorded links first, so an inference can never take an event from its own save.
         for entry in entries:
-            recorded = [link.event_id for link in entry.events.all()]
-            if not recorded:
+            event_ids = recorded.get(entry.pk, [])
+            if not event_ids:
                 inferred.append(entry)
                 continue
-            claimed.update(recorded)
-            item = by_event.get(recorded[0])
+            item = by_event.get(event_ids[0])
             if item is None:
                 # The event is outside the month or filtered out: the entry keeps its date.
                 items[("entry", entry.pk)] = CalendarItem(day=entry.date, entry=entry)

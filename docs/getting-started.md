@@ -66,6 +66,10 @@ asks you to review it.
 - **Selected photos are never stored.** After recovery, select them again, or use **Save
   without missing photos** to acknowledge the omission. That button does not submit; save
   afterwards.
+- **A record changed elsewhere keeps its saved values.** When another page changed one of
+  the records the form lists, such as a planting event on an observation, the restored form
+  shows the saved version of that record, so an old draft never overwrites a newer change. A
+  submission whose response was lost is repeated exactly as it was sent.
 - **Discard unsaved writing** removes the draft and resets the form to its saved values.
   Cancel and ordinary navigation keep the draft.
 - The browser's leave warning appears only while there are changes or uploads; browsers may

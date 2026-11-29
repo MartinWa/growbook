@@ -14,7 +14,7 @@ from playwright.sync_api import expect
 from diary.actions import PlantingEventAction
 from diary.models import DiaryEntry
 from diary.services import create_entry, update_entry
-from garden.models import Planting
+from garden.models import Planting, PlantingEvent
 from garden.services import (
     archive_crop,
     archive_variety,
@@ -24,6 +24,7 @@ from garden.services import (
     create_variety,
     delete_planting,
     edit_planting,
+    edit_planting_event,
 )
 from planner import services as planner_services
 from planner.models import PlannedTask
@@ -1160,6 +1161,123 @@ def test_entry_event_rows_are_written_and_removed_as_part_of_the_draft(page, liv
     expect(page.locator('[name="event-row-1-kind"]')).to_have_value("other")
     expect(page.locator('[name="event-row-1-note"]')).to_have_value("Unsaved added event")
     assert token(page) == key
+
+
+def test_a_changed_event_keeps_its_saved_row_and_the_note_still_restores(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        planting = create_planting(actor=user, crop=crop, start_year=2026).record
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(planting.pk,),
+                kind="sowing",
+                actual_date=date(2026, 1, 1),
+                note="Saved event note",
+            ),
+        ).entry
+        return entry, entry.events.get().event, planting
+
+    entry, event, planting = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    database(
+        lambda: edit_planting_event(
+            actor=user,
+            pk=event.pk,
+            planting=planting,
+            kind="sowing",
+            actual_date=date(2026, 1, 1),
+            note="Changed elsewhere",
+            expected_updated_at=event.updated_at,
+        )
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator("#id_body")).to_have_value(WRITING)
+    expect(page.locator('[name="event-row-0-note"]')).to_have_value("Changed elsewhere")
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(lambda: PlantingEvent.objects.get(pk=event.pk).note) == "Changed elsewhere"
+
+
+def test_a_lost_removal_response_keeps_the_key_and_replays(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, start_year=2026).record
+        second = create_planting(
+            actor=user, crop=crop, start_year=2026, label="Synthetic second"
+        ).record
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(first.pk, second.pk), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry, entry.events.order_by("id").first().event_id
+
+    entry, removed_id = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-0-remove"]').check()
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+    assert database(lambda: PlantingEvent.objects.filter(pk=removed_id).exists()) is False
+
+    page.reload()
+    ready(page)
+    assert token(page) == key
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(lambda: PlantingEvent.objects.filter(pk=removed_id).exists()) is False
+
+
+def test_a_draft_from_the_old_capture_field_selects_the_new_planting(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        return create_planting(actor=user, crop=crop, start_year=2026).record
+
+    planting = database(seed)
+    page.reload()
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("event")
+    page.locator("#id_body").fill("Legacy draft writing")
+    key, snapshot = next(iter(drafts(page).items()))
+    # A draft stored before one save could record several plantings names the old field only.
+    snapshot["fields"].pop("action_plantings", None)
+    snapshot["fields"]["action_planting"] = [str(planting.pk)]
+    page.locator("#id_body").fill("")
+    page.evaluate(
+        "prefix => Object.keys(sessionStorage)"
+        ".filter(key => key.startsWith(prefix))"
+        ".forEach(key => sessionStorage.removeItem(key))",
+        PREFIX,
+    )
+    page.add_init_script(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(json.dumps(snapshot))})"
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator(f'[name="action_plantings"][value="{planting.pk}"]')).to_be_checked()
+    expect(page.locator("#id_body")).to_have_value("Legacy draft writing")
 
 
 def test_calendar_choice_restores_checked_and_unchecked(page):

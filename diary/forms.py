@@ -588,7 +588,8 @@ class EntryEventForm(forms.Form):
         # A recorded event keeps the planting its own event names, whatever position the row
         # holds in a repeated submission; only an added row chooses one.
         posted = self.data.get(self.add_prefix("event")) if self.is_bound else None
-        named = _event_id(self.initial.get("event") or posted)
+        # A submission names its own rows; the initial data only describes the rows to render.
+        named = _event_id(posted) if self.is_bound else _event_id(self.initial.get("event"))
         self.recorded_planting = (plantings or {}).get(named)
         if self.recorded_planting is not None:
             field.queryset = Planting.objects.filter(pk=self.recorded_planting)

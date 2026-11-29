@@ -540,6 +540,29 @@ def test_every_event_an_observation_recorded_stays_out_of_inference(user, garden
     assert [value.entry for value in items if value.kind == "combined"] == [recorded]
 
 
+def test_a_hidden_observation_still_reserves_the_events_it_recorded(user, garden):
+    other = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, label="Synthetic second"
+    ).record
+    recorded = make_entry(
+        user,
+        day=date(2026, 5, 9),
+        action=PlantingEventAction(
+            plantings=(garden.planting.pk, other.pk),
+            kind="sowing",
+            actual_date=date(2026, 5, 9),
+        ),
+    )
+    second = recorded.events.get(planting=other).event
+    tagged = tag_entry(user, make_entry(user, day=date(2026, 5, 9), show_in_calendar=True), other)
+    items = month_items(2026, 5)
+    # Both events of the hidden observation stay standalone, and neither is inferred onto
+    # the observation that only tagged the same planting on the same day.
+    assert sorted(item.kind for item in items) == ["entry", "event", "event"]
+    assert second in [value.event for value in items if value.kind == "event"]
+    assert [value.entry for value in items if value.kind == "entry"] == [tagged]
+
+
 def test_two_planting_links_with_one_event_do_not_pair(user, garden):
     other_crop = create_crop(actor=user, name="Synthetic bean").record
     other = create_planting(actor=user, crop=other_crop, start_year=2026).record

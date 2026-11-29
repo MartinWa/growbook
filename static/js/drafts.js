@@ -11,7 +11,9 @@
   const event = "kind planned_date actual_date area note".split(" ");
   const cycle = "status started_on completed_on category_ids status_control".split(" ");
   const tags = "link_areas link_crops link_varieties link_plantings".split(" ");
-  const row = /^event-row-\d+-(?:planting|kind|planned_date|actual_date|note|remove)$/;
+  const row = /^event-row-\d+-(?:event|planting|kind|planned_date|actual_date|note|remove)$/;
+  const rowIndex = /^event-row-(\d+)-/;
+  const rowToken = /^event-row-(\d+)-expected_updated_at$/;
   const fields = {
     capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", "action_plantings", ...tags,
       ...planting.map(name => `planting-${name}`), ...event.map(name => `event-${name}`), ...event.map(name => `first_event-${name}`),
@@ -72,7 +74,7 @@
     const identity = `${kind}:${new URL(form.action).pathname}${batch ? `:batch:${batch}` : ""}`;
     const key = `${prefix}${user}:${identity}`;
     const allowField = name => fields[kind].includes(name) || (kind === "entry" && row.test(name)) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
-    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" ||
+    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" || kind === "entry" && rowToken.test(name) ||
       ["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("member_version_");
     const notice = form.querySelector("[data-draft-notice]");
     const status = notice.querySelector("[data-draft-status]");
@@ -157,7 +159,8 @@
           const multi = tags.includes(name) || name === "action_plantings" || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
           // One checkbox or radio stores no value when cleared, so 0 and 1 are both valid.
           const choice = inputs.some(input => ["checkbox", "radio"].includes(input.type));
-          if (!multi && (choice ? entries.length > 1 : entries.length !== 1)) throw new Error("scalar");
+          // A row that no longer exists keeps no control to apply to; its value is unused.
+          if (!multi && inputs.length && (choice ? entries.length > 1 : entries.length !== 1)) throw new Error("scalar");
           if (allowToken(name) && (entries.length !== 1 || entries[0].length > 100)) throw new Error("token");
           if (inputs.length === 1 && ["date", "number"].includes(inputs[0].type)) {
             const probe = inputs[0].cloneNode();
@@ -286,6 +289,17 @@
         copy.append(field);
       } });
     }
+    function staleRows(draft) {
+      // A row whose recorded event changed elsewhere keeps the values the server rendered, so
+      // an old draft can never overwrite a newer event and never carries a stale version.
+      const current = values(form, allowToken);
+      const stale = new Set();
+      for (const [name, entries] of Object.entries(draft.tokens)) {
+        const index = rowToken.exec(name)?.[1];
+        if (index !== undefined && !same(entries, current[name])) stale.add(index);
+      }
+      return stale;
+    }
     function compatible(draft) {
       const current = values(form, allowToken);
       const oldVersions = Object.fromEntries(Object.entries(draft.tokens).filter(([name]) => versionName(name)));
@@ -352,8 +366,16 @@
             if (!compatible(draft)) showCopy(draft);
             restoreMembers(draft);
           }
-          for (const [name, entries] of Object.entries(draft.fields)) setField(name, entries);
-          for (const [name, entries] of Object.entries(draft.tokens)) setField(name, entries);
+          // An uncertain submission repeats exactly what it sent, so an identical retry can
+          // still replay; only writing that was never sent defers to the served rows.
+          const stale = draft.attempted ? new Set() : staleRows(draft);
+          const apply = (name, entries) => {
+            const index = rowIndex.exec(name)?.[1];
+            if (index !== undefined && stale.has(index)) return;
+            setField(name, entries);
+          };
+          for (const [name, entries] of Object.entries(draft.fields)) apply(name, entries);
+          for (const [name, entries] of Object.entries(draft.tokens)) apply(name, entries);
           expectedUploads = draft.uploads;
           recoveringUploads = missingPhotos();
           retained = draft.unsaved;

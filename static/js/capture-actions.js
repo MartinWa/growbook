@@ -115,10 +115,19 @@
     }
     return ready;
   }
+  function carryLegacyPlanting(fields) {
+    // A draft saved before one save could record several plantings names the old field only.
+    if (Object.hasOwn(fields, "action_plantings") || !planting.value) return;
+    const boxes = [...form.querySelectorAll('[name="action_plantings"]')];
+    if (boxes.some(box => box.checked)) return;
+    const match = boxes.find(box => box.value === planting.value);
+    if (match) match.checked = true;
+  }
   form.addEventListener("draft:prepare", event => {
     event.detail.restoreField("planting_action");
     event.detail.restoreField("action_planting");
     event.detail.restoreField("action_plantings");
+    carryLegacyPlanting(event.detail.fields);
     update();
     if (action.value === "cycle") event.detail.ready = loadCycle();
   });
