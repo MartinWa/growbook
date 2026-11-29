@@ -357,7 +357,9 @@ def _detail_context(kind, pk, *, show_archived=False):
             edit_url=reverse("garden:area-edit", args=[pk])
             + ("?archived=1" if show_archived else ""),
             plantings=planting_rows(
-                planting_history(area=record, area_only=True).prefetch_related("photos"),
+                planting_history(area=record, area_only=True).prefetch_related(
+                    "photos", "variety__photos"
+                ),
                 areas=areas,
             ),
             planting_year=year,

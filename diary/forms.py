@@ -222,6 +222,13 @@ class TaggedForm(forms.Form):
 
 
 class CaptureForm(TaggedForm):
+    # Event metadata the diary capture does not set; writers keep their own defaults.
+    event_form_only_fields = (
+        "submission_key",
+        "expected_updated_at",
+        "area",
+        "planting_expected_updated_at",
+    )
     date_overrides = forms.CharField(required=False, widget=forms.HiddenInput)
     default_date = forms.DateField(
         required=False, widget=forms.HiddenInput, initial=timezone.localdate
@@ -376,7 +383,7 @@ class CaptureForm(TaggedForm):
         self.event_form = PlantingEventForm(
             data, prefix="event", initial={"actual_date": observed}, use_required_attribute=False
         )
-        for name in ("submission_key", "expected_updated_at"):
+        for name in self.event_form_only_fields:
             self.event_form.fields.pop(name)
         self.first_event_form = FirstEventForm(
             data,
@@ -384,7 +391,7 @@ class CaptureForm(TaggedForm):
             initial={"actual_date": observed},
             use_required_attribute=False,
         )
-        for name in ("submission_key", "expected_updated_at"):
+        for name in self.event_form_only_fields:
             self.first_event_form.fields.pop(name)
         try:
             selected = int(self["action_planting"].value() or 0)

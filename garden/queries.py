@@ -155,9 +155,21 @@ def planting_groups(records):
         )
         group["records"].append(record)
     for group in groups.values():
-        group["thumbnail"] = next(
+        # Planting photos lead; a variety image stands in only when no member has one.
+        thumbnail = next(
             (photo for member in group["records"] for photo in member.photos.all()), None
         )
+        if thumbnail is None:
+            thumbnail = next(
+                (
+                    photo
+                    for member in group["records"]
+                    if member.variety_id is not None
+                    for photo in member.variety.photos.all()
+                ),
+                None,
+            )
+        group["thumbnail"] = thumbnail
     return list(groups.values())
 
 
@@ -193,7 +205,9 @@ def variety_evaluations(variety):
 
 def cycle_groups(records):
     records = list(records)
-    prefetch_related_objects(records, "photos", "cycle__categories", "cycle__members")
+    prefetch_related_objects(
+        records, "photos", "variety__photos", "cycle__categories", "cycle__members"
+    )
     groups = planting_groups(records)
     for group in groups:
         first = group["records"][0]

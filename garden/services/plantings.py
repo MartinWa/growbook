@@ -68,6 +68,23 @@ def _planting_values(
     return values
 
 
+def validate_area_assignment(area_id, previous_area_id):
+    """Check area eligibility after acquiring the writer; a current assignment stays eligible."""
+    if area_id is None:
+        return
+    try:
+        area = GrowingArea.objects.get(pk=area_id)
+    except GrowingArea.DoesNotExist as exc:
+        raise ValidationError({"area": _("Choose a valid record.")}) from exc
+    if area_id != previous_area_id:
+        if area.is_archived:
+            raise ValidationError({"area": _("Choose an active area for a new association.")})
+        if area.children.exists():
+            raise ValidationError(
+                {"area": _("Choose an area without child areas for a new association.")}
+            )
+
+
 def _validate_planting(record, previous):
     """Current FK eligibility and taxonomy must be checked after acquiring the writer."""
     try:
@@ -89,17 +106,7 @@ def _validate_planting(record, previous):
             variety.is_archived or crop.is_archived
         ):
             raise ValidationError({"variety": _("Choose an active variety for a new association.")})
-    if record.area_id is not None:
-        try:
-            area = GrowingArea.objects.get(pk=record.area_id)
-        except GrowingArea.DoesNotExist as exc:
-            raise ValidationError({"area": _("Choose a valid record.")}) from exc
-        if area.is_archived and record.area_id != previous.get("area_id"):
-            raise ValidationError({"area": _("Choose an active area for a new association.")})
-        if record.area_id != previous.get("area_id") and area.children.exists():
-            raise ValidationError(
-                {"area": _("Choose an area without child areas for a new association.")}
-            )
+    validate_area_assignment(record.area_id, previous.get("area_id"))
     peers = Planting.objects.filter(cycle_id=record.cycle_id).exclude(pk=record.pk)
     if peers.exclude(crop_id=record.crop_id).exists():
         raise ValidationError({"crop": _("All varieties in a batch must belong to the same crop.")})

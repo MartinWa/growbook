@@ -98,9 +98,7 @@ def cycle_form(request, pk, action=None):
             initial=initial,
             cycle=cycle if action == "complete" else None,
         )
-        form.fields["date"].label = (
-            _("Actual start date") if action == "start" else _("Completion date")
-        )
+        form.fields["date"].label = _("Start date") if action == "start" else _("Completion date")
         title = _("Start cycle") if action == "start" else _("Complete cycle")
     else:
         initial.update(

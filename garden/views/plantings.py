@@ -2,6 +2,7 @@
 
 import logging
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -278,13 +279,17 @@ def planting_list(request, history=False, kind=None, pk=None, status=None, categ
 def _planting_context(pk):
     record = get_object_or_404(
         Planting.objects.select_related("crop", "variety", "area", "cycle").prefetch_related(
-            "photos", "cycle__categories"
+            "photos", "variety__photos", "cycle__categories"
         ),
         pk=pk,
     )
     paths = area_paths(list(GrowingArea.objects.all()))
     record.area_path = paths.get(record.area_id, "")
     record.display_label = record.label or _("Planting %(number)s") % {"number": record.pk}
+    # Planting photos lead; a variety image stands in only when the planting has none.
+    record.gallery_photos = list(record.photos.all()) or (
+        list(record.variety.photos.all()) if record.variety_id is not None else []
+    )
     events = list(
         record.events.annotate(event_date=Coalesce("actual_date", "planned_date")).order_by(
             "event_date", "id"
@@ -300,6 +305,7 @@ def _planting_context(pk):
         "members": members,
         "events": events,
         "event_count": len(events),
+        "cycle_status_key": uuid4(),
         "observations": observations_for("planting", record),
         "observation_count": observation_count("planting", record),
         "observations_url": reverse("diary:list") + "?" + urlencode({"planting": record.pk}),

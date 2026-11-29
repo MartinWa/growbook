@@ -187,7 +187,7 @@ class PlantingCycle(ValidatedModel):
     status = models.CharField(
         _("Current status"), max_length=10, choices=Status.choices, default=Status.PLANNED
     )
-    started_on = models.DateField(_("Actual start date"), null=True, blank=True)
+    started_on = models.DateField(_("Start date"), null=True, blank=True)
     completed_on = models.DateField(_("Completion date"), null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -408,6 +408,14 @@ class PlantingEvent(ValidatedModel):
     kind = models.CharField(_("Event type"), max_length=30, choices=Kind.choices)
     planned_date = models.DateField(_("Planned date"), null=True, blank=True, db_index=True)
     actual_date = models.DateField(_("Actual date"), null=True, blank=True, db_index=True)
+    area = models.ForeignKey(
+        GrowingArea,
+        on_delete=models.PROTECT,
+        related_name="events",
+        null=True,
+        blank=True,
+        verbose_name=_("Growing area"),
+    )
     note = models.TextField(_("Note"), blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

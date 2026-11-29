@@ -319,7 +319,7 @@ def test_default_year_and_all_years_do_not_infer_years_from_event_dates(client, 
     assert "Unknown variety" not in response.text  # Swedish is the default locale.
     fragment = client.get(catalog["planting"].get_absolute_url(), HTTP_HX_REQUEST="true")
     assert fragment.status_code == 200 and "Synthetic event note" in fragment.text
-    assert "2025-12-20" in fragment.text and "2026-01-02" in fragment.text
+    assert "2026-01-02" in fragment.text and "2025-12-20" not in fragment.text
     assert "<!doctype" not in fragment.text and "<script" not in fragment.text
     full = client.get(catalog["planting"].get_absolute_url())
     assert "<!doctype" in full.text
