@@ -138,7 +138,7 @@ def test_entry_and_event_render_once_on_the_event_date(user, garden):
         body="Sowed in the synthetic bed",
         show_in_calendar=True,
         action=PlantingEventAction(
-            planting=garden.planting.pk, kind="sowing", actual_date=date(2026, 5, 12)
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 5, 12)
         ),
     )
     items = month_items(2026, 5)
@@ -148,14 +148,14 @@ def test_entry_and_event_render_once_on_the_event_date(user, garden):
     assert item.day == date(2026, 5, 12)
     assert item.entry == entry
     assert item.entry_url == entry.get_absolute_url()
-    assert item.event_url == entry.event.get_absolute_url()
+    assert item.event_url == entry.events.get().event.get_absolute_url()
 
 
 def test_clearing_the_checkbox_leaves_only_the_event(user, garden):
     entry = make_entry(
         user,
         show_in_calendar=True,
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
     assert month_items(2026, 5)[0].kind == "combined"
     update_entry(
@@ -178,7 +178,7 @@ def test_entry_alone_when_its_event_is_in_another_month(user, garden):
         day=date(2026, 5, 9),
         show_in_calendar=True,
         action=PlantingEventAction(
-            planting=garden.planting.pk, kind="sowing", actual_date=date(2026, 6, 1)
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 6, 1)
         ),
     )
     may = month_items(2026, 5)
@@ -291,12 +291,12 @@ def test_combined_item_links_both_records(user, garden):
         user,
         title="Synthetic combined",
         show_in_calendar=True,
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
     item = month_items(2026, 5)[0]
     entry = DiaryEntry.objects.get(title="Synthetic combined")
     assert item.primary_url == entry.get_absolute_url()
-    assert item.event_url.endswith(f"#event-{entry.event_id}")
+    assert item.event_url.endswith(f"#event-{entry.events.get().event_id}")
 
 
 def test_entry_and_event_queries_share_diary_filter_semantics(user, garden):
@@ -368,16 +368,17 @@ def test_month_grid_is_monday_first_and_marks_today():
 def test_action_result_links_the_entry_to_its_new_event(user, garden):
     entry = make_entry(
         user,
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
-    assert entry.event_id is not None
-    assert entry.event.diary_entry == entry
+    link = entry.events.get()
+    assert link.planting_id == garden.planting.pk
+    assert link.event.planting_id == garden.planting.pk
     assert entry.links.filter(planting=garden.planting).exists()
 
 
 def test_event_link_is_written_once_on_a_retry(user, garden):
     key = uuid4()
-    action = PlantingEventAction(planting=garden.planting.pk, kind="sowing")
+    action = PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing")
     first = create_entry(
         author=user,
         date=date(2026, 5, 9),
@@ -398,26 +399,26 @@ def test_event_link_is_written_once_on_a_retry(user, garden):
     assert not second.created
     assert PlantingEvent.objects.filter(planting=garden.planting).count() == 1
     first.entry.refresh_from_db()
-    assert first.entry.event_id is not None
+    assert first.entry.events.count() == 1
 
 
 def test_deleting_the_entry_keeps_the_event_and_deleting_the_event_clears_the_link(user, garden):
     entry = make_entry(
         user,
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
-    event_id = entry.event_id
+    event_id = entry.events.get().event_id
     delete_entry(actor=user, pk=entry.pk, expected_updated_at=entry.updated_at)
     assert PlantingEvent.objects.filter(pk=event_id).exists()
 
     second = make_entry(
         user,
-        action=PlantingEventAction(planting=garden.planting.pk, kind="harvest_start"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="harvest_start"),
     )
-    record = second.event
+    record = second.events.get().event
     delete_planting_event(actor=user, pk=record.pk, expected_updated_at=record.updated_at)
     second.refresh_from_db()
-    assert second.event_id is None
+    assert not second.events.exists()
 
 
 def test_hidden_calendar_visibility_does_not_change_existing_fingerprints():
@@ -485,7 +486,7 @@ def test_a_recorded_link_wins_over_an_inferred_pair(user, garden):
         day=date(2026, 5, 9),
         show_in_calendar=True,
         title="Newer note",
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
     items = month_items(2026, 5)
     assert sorted((item.kind, (item.entry or item.event).pk) for item in items) == [
@@ -499,7 +500,7 @@ def test_a_claimed_event_does_not_make_a_pair_unambiguous(user, garden):
         user,
         day=date(2026, 5, 9),
         show_in_calendar=True,
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
     second = make_event(user, garden, kind="other", actual=date(2026, 5, 9))
     tagged = tag_entry(

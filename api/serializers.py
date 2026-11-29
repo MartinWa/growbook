@@ -12,6 +12,7 @@ from rest_framework import serializers
 
 URL_SCHEMA = {"type": "string", "format": "uri"}
 NULLABLE_INTEGER_SCHEMA = {"type": ["integer", "null"]}
+INTEGER_LIST_SCHEMA = {"type": "array", "items": {"type": "integer"}}
 REFERENCE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -185,9 +186,9 @@ class EventSerializer(serializers.Serializer):
         return absolute(self, reverse("garden:planting-detail", args=[event.planting_id]))
 
     def get_diary_entry(self, event):
-        # The reverse one-to-one raises an AttributeError subclass when unset.
-        entry = getattr(event, "diary_entry", None)
-        return entry.pk if entry is not None else None
+        # An event is recorded by at most one entry, which is the first row that lists it.
+        link = event.diary_entry_events.first()
+        return link.entry_id if link is not None else None
 
     def get_url(self, event):
         return absolute(self, event.get_absolute_url())
@@ -230,13 +231,18 @@ class ObservationSerializer(serializers.Serializer):
     body = serializers.CharField(read_only=True)
     show_in_calendar = serializers.BooleanField(read_only=True)
     event = DocumentedField(schema=NULLABLE_INTEGER_SCHEMA)
+    events = DocumentedField(schema=INTEGER_LIST_SCHEMA)
     links = DocumentedField(schema={"type": "array", "items": LINK_SCHEMA})
     created_at = serializers.DateTimeField(read_only=True)
     updated_at = serializers.DateTimeField(read_only=True)
     url = DocumentedField(schema=URL_SCHEMA)
 
     def get_event(self, entry):
-        return entry.event_id
+        link = entry.events.first()
+        return link.event_id if link is not None else None
+
+    def get_events(self, entry):
+        return [link.event_id for link in entry.events.all()]
 
     def get_links(self, entry):
         # Grouped by kind in a fixed order, so the list reads the same on every request.

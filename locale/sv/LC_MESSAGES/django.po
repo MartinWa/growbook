@@ -256,6 +256,62 @@ msgstr ""
 "Det gick inte att slutföra sparandet. Behåll formuläret öppet och försök "
 "igen; samma observation skapar ingen dubblett."
 
+msgid "A planting can only be selected once."
+msgstr "En odling kan bara väljas en gång."
+
+msgid ""
+"A selected event no longer belongs to this observation. Reload it before "
+"saving."
+msgstr ""
+"En vald händelse tillhör inte längre den här observationen. Läs in den igen "
+"innan du sparar."
+
+msgid "An event can only be listed once."
+msgstr "En händelse kan bara anges en gång."
+
+msgid "Check the event rows."
+msgstr "Kontrollera händelseraderna."
+
+msgid "Choose a planting for the new event."
+msgstr "Välj en odling för den nya händelsen."
+
+msgid "Choose a valid event."
+msgstr "Välj en giltig händelse."
+
+msgid "Choose a valid planting."
+msgstr "Välj en giltig odling."
+
+msgid "Choose at least one planting."
+msgstr "Välj minst en odling."
+
+msgid "Choose an event type."
+msgstr "Välj en händelsetyp."
+
+msgid "Diary entry event"
+msgstr "Händelse i dagboksinlägg"
+
+msgid "Diary entry events"
+msgstr "Händelser i dagboksinlägg"
+
+msgid "Existing plantings"
+msgstr "Befintliga odlingar"
+
+msgid ""
+"One row records one planting event. A recorded row keeps its planting and "
+"can change its type, dates and note. Tick removal to delete the event from "
+"the planting history; an empty row adds a new event."
+msgstr ""
+"En rad registrerar en odlingshändelse. En registrerad rad behåller sin "
+"odling och kan ändra typ, datum och anteckning. Markera borttagning för att "
+"radera händelsen från odlingshistoriken; en tom rad lägger till en ny "
+"händelse."
+
+msgid "Remove this event"
+msgstr "Ta bort den här händelsen"
+
+msgid "The same event is recorded once for every selected planting."
+msgstr "Samma händelse registreras en gång för varje vald odling."
+
 msgid "Garden"
 msgstr "Trädgård"
 

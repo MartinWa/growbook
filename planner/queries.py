@@ -5,14 +5,14 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from django.db.models import Prefetch, Q
+from django.db.models import OuterRef, Prefetch, Q, Subquery
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
 from core.weeks import first_weekday
-from diary.models import DiaryEntry, DiaryLink
+from diary.models import DiaryEntry, DiaryEntryEvent, DiaryLink
 from garden.models import GrowingArea, PlantingEvent
 from garden.queries import descendant_ids
 
@@ -273,7 +273,7 @@ def event_queryset(*, area=None, crop=None, variety=None, planting=None):
 
 def entry_queryset(*, area=None, crop=None, variety=None, planting=None):
     """Entries filtered through their links, including child areas and linked plantings."""
-    entries = DiaryEntry.objects.select_related("event")
+    entries = DiaryEntry.objects
     if area is not None:
         area_ids = _area_ids(area)
         entries = entries.filter(
@@ -368,6 +368,15 @@ def month_items(year, month, *, area=None, crop=None, variety=None, planting=Non
         entries = (
             entry_queryset(**filters)
             .filter(show_in_calendar=True, date__range=(start, end))
+            # The entry's first event comes with the entries, so a full month keeps its
+            # query count. Entries without one fall back to the inferred pairing below.
+            .annotate(
+                first_event_id=Subquery(
+                    DiaryEntryEvent.objects.filter(entry=OuterRef("pk"))
+                    .order_by("id")
+                    .values("event_id")[:1]
+                )
+            )
             .prefetch_related(ENTRY_LINKS)
             .order_by("date", "created_at", "pk")
         )
@@ -375,11 +384,11 @@ def month_items(year, month, *, area=None, crop=None, variety=None, planting=Non
         inferred = []
         # Recorded links first, so an inference can never take an event from its own save.
         for entry in entries:
-            if entry.event_id is None:
+            if entry.first_event_id is None:
                 inferred.append(entry)
                 continue
-            claimed.add(entry.event_id)
-            item = by_event.get(entry.event_id)
+            claimed.add(entry.first_event_id)
+            item = by_event.get(entry.first_event_id)
             if item is None:
                 # The event is outside the month or filtered out: the entry keeps its date.
                 items[("entry", entry.pk)] = CalendarItem(day=entry.date, entry=entry)

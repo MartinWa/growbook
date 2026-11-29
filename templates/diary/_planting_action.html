@@ -4,6 +4,7 @@
   <div class="disclosure-fields">
     {% include 'components/field.html' with field=form.planting_action %}
     <div data-existing-planting>{% include 'components/field.html' with field=form.action_planting %}</div>
+    <div data-existing-plantings>{% include 'components/field.html' with field=form.action_plantings %}</div>
     <button type="button" class="btn btn-outline" data-action-load hidden>{% translate 'Load planting details' %}</button>
     <noscript><button type="submit" class="btn btn-outline" name="choose_action" value="1" formnovalidate>{% translate 'Load planting details' %}</button></noscript>
     <p data-action-status role="status" aria-live="polite" data-error="{% translate 'Planting details could not be loaded. Retry before saving.' %}"></p>

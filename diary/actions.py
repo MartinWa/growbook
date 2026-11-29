@@ -45,7 +45,9 @@ class NewPlantingAction:
 
 @dataclass(frozen=True, kw_only=True)
 class PlantingEventAction:
-    planting: int
+    """The same event recorded once for each selected planting."""
+
+    plantings: tuple[int, ...]
     kind: str
     planned_date: date | None = None
     actual_date: date | None | Literal["diary"] = "diary"
@@ -71,8 +73,8 @@ CaptureAction = NewPlantingAction | PlantingEventAction | CycleStatusAction
 class ActionResult:
     """What one capture action created, in the order the diary save links it."""
 
-    planting: Planting
-    event: PlantingEvent | None = None
+    plantings: tuple[Planting, ...]
+    events: tuple[PlantingEvent, ...] = ()
 
 
 def normalize_action(action, observed):
@@ -117,15 +119,24 @@ def normalize_action(action, observed):
     if isinstance(action, PlantingEventAction):
         if not isinstance(action.kind, str) or not isinstance(action.note, str):
             raise ValidationError(_("Enter text, or leave this field blank."))
+        plantings = sorted(
+            _identifier(planting, "planting", model=Planting) for planting in action.plantings
+        )
+        if not plantings:
+            raise ValidationError(_("Choose at least one planting."))
+        if len(set(plantings)) != len(plantings):
+            raise ValidationError(_("A planting can only be selected once."))
         return {
             "kind": "event",
+            # The first planting keeps the values single-planting receipts already carry.
             "values": {
-                "planting_id": _identifier(action.planting, "planting", model=Planting),
+                "planting_id": plantings[0],
                 "kind": action.kind,
                 "planned_date": action.planned_date,
                 "actual_date": observed if action.actual_date == "diary" else action.actual_date,
                 "note": action.note.strip(),
             },
+            "plantings": plantings[1:],
         }
     if isinstance(action, CycleStatusAction):
         version_token(action.expected_updated_at)
@@ -169,6 +180,10 @@ def action_payload(action, photos):
             key: value.isoformat() if isinstance(value, (date, datetime)) else value
             for key, value in action["event"].items()
         }
+    # One planting is the event itself; the rest keep single-planting receipts byte-for-byte
+    # compatible and are only listed when a shared save selects several.
+    if action.get("plantings"):
+        payload["plantings"] = action["plantings"]
     return payload
 
 
@@ -186,19 +201,25 @@ def execute_action(action, rows):
                 raise ValidationError({"crop": _("Choose a crop or a variety.")})
             values["crop_id"] = variety.crop_id
         planting = write_planting(None, values, rows)
-        event = None
+        events = ()
         if action.get("event") is not None:
             event_values = action["event"].copy()
             for field in ("planned_date", "actual_date"):
                 value = event_values.get(field)
                 if value is not None and type(value) is not date:
                     raise ValidationError({field: _("Enter a valid date.")})
-            event = write_event({"planting_id": planting.pk, **event_values})
-        return ActionResult(planting=planting, event=event)
-    planting = _current(Planting, values.pop("planting_id"))
+            events = (write_event({"planting_id": planting.pk, **event_values}),)
+        return ActionResult(plantings=(planting,), events=events)
     if action["kind"] == "event":
-        event = write_event({"planting_id": planting.pk, **values})
-        return ActionResult(planting=planting, event=event)
+        plantings = tuple(
+            _current(Planting, pk) for pk in (values["planting_id"], *action["plantings"])
+        )
+        event_values = {key: value for key, value in values.items() if key != "planting_id"}
+        events = tuple(
+            write_event({"planting_id": planting.pk, **event_values}) for planting in plantings
+        )
+        return ActionResult(plantings=plantings, events=events)
+    planting = _current(Planting, values.pop("planting_id"))
     write_cycle_edit(
         planting.cycle_id,
         values["expected_updated_at"],
@@ -209,4 +230,4 @@ def execute_action(action, rows):
         evaluations=action["evaluations"],
         versions=action["versions"],
     )
-    return ActionResult(planting=planting)
+    return ActionResult(plantings=(planting,))

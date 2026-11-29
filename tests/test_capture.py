@@ -7,6 +7,7 @@ import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, OperationalError, connection, transaction
+from django.urls import reverse
 from PIL import Image, ImageCms
 
 from core.cleanup import cleanup_orphans
@@ -15,6 +16,8 @@ from core.models import Photo
 from core.writes import validated_write
 from diary.models import DiaryEntry, DiarySubmission
 from diary.services import SubmissionConflict, SubmissionDeleted, create_entry
+from garden.models import PlantingEvent
+from garden.services import create_planting
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -35,6 +38,14 @@ def assert_no_save(settings):
     assert Photo.objects.count() == 0
     assert list(settings.MEDIA_ROOT.glob("photos/*/*/*/*")) == []
     assert list((settings.MEDIA_ROOT / ".staging").glob("*")) == []
+
+
+@pytest.fixture
+def event_plantings(user, planting_catalog):
+    return [
+        create_planting(actor=user, crop=planting_catalog[0], start_year=2026, label=label).record
+        for label in ("Synthetic one", "Synthetic two")
+    ]
 
 
 def test_text_only_entry(user, settings):
@@ -604,3 +615,57 @@ def test_photo_owner_check_is_enforced_in_database():
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             ["a", "b", "c", "0" * 64, "JPEG", 1, 1, 1, "", 0, "2026-05-09", None],
         )
+
+
+def test_event_action_requires_a_selected_planting(client, user, event_plantings, settings):
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-05-09",
+            "body": "Synthetic observation",
+            "planting_action": "event",
+            "event-kind": "sowing",
+            "event-actual_date": "2026-05-09",
+        },
+    )
+    assert response.status_code == 422
+    form = response.context["capture_form"]
+    assert form.errors["action_plantings"]
+    assert_no_save(settings)
+    assert not PlantingEvent.objects.exists()
+
+
+def test_event_action_copies_the_shared_note_into_every_recorded_event(
+    client, user, event_plantings
+):
+    note = "Synthetic note with  double  spaces\nand a second line"
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-05-09",
+            "body": "Synthetic observation",
+            "planting_action": "event",
+            "action_plantings": [planting.pk for planting in event_plantings],
+            "event-kind": "other",
+            "event-planned_date": "2026-05-01",
+            "event-actual_date": "2026-05-09",
+            "event-note": note,
+        },
+    )
+    assert response.status_code == 302
+    events = list(PlantingEvent.objects.order_by("pk"))
+    assert len(events) == 2
+    assert {event.note for event in events} == {note}
+    assert {event.kind for event in events} == {"other"}
+    assert {event.planned_date for event in events} == {date(2026, 5, 1)}
+    assert {event.actual_date for event in events} == {date(2026, 5, 9)}
+    assert {event.planting_id for event in events} == {planting.pk for planting in event_plantings}
+    entry = DiaryEntry.objects.get()
+    assert set(entry.events.values_list("event_id", flat=True)) == {event.pk for event in events}
+    assert set(entry.links.values_list("planting_id", flat=True)) == {
+        planting.pk for planting in event_plantings
+    }

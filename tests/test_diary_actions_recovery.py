@@ -40,7 +40,7 @@ def test_clean_restore_preserves_combined_actions_photos_and_receipt_replay(
         planting_uploads=[image_upload(format="PNG")],
     )
     planting = created.links.get().planting
-    save(PlantingEventAction(planting=planting.pk, kind=kind))
+    save(PlantingEventAction(plantings=(planting.pk,), kind=kind))
     planting.refresh_from_db()
     cycle = planting.cycle
     cycle_version, member_version = cycle.updated_at.isoformat(), planting.updated_at.isoformat()
@@ -91,7 +91,7 @@ assert not create_entry(**common, submission_key=entries[0].submission_key,
     uploads=[upload(entries[0].photos.get())],
     planting_uploads=[upload(planting.photos.get())]).created
 assert not create_entry(**common, submission_key=entries[1].submission_key,
-    action=PlantingEventAction(planting=planting.pk, kind=os.environ['TEST_EVENT_KIND']),
+    action=PlantingEventAction(plantings=(planting.pk,), kind=os.environ['TEST_EVENT_KIND']),
     uploads=[]).created
 assert not create_entry(**common, submission_key=entries[2].submission_key, uploads=[],
     action=CycleStatusAction(planting=planting.pk, status='completed',

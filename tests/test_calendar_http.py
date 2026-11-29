@@ -160,7 +160,7 @@ def test_entry_and_event_render_once_with_both_links(client, user, garden):
     entry = make_entry(
         user,
         title="Synthetic combined observation",
-        action=PlantingEventAction(planting=garden.planting.pk, kind="sowing"),
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
     )
     client.force_login(user)
     response = client.get(month_url())
@@ -169,7 +169,7 @@ def test_entry_and_event_render_once_with_both_links(client, user, garden):
     assert f"item=entry-{entry.pk}" in response.text
     panel = client.get(f"{month_url()}?item=entry-{entry.pk}")
     assert f'href="{entry.get_absolute_url()}"' in panel.text
-    assert f"#event-{entry.event_id}" in panel.text
+    assert f"#event-{entry.events.get().event_id}" in panel.text
     assert "Odlingshändelse" in panel.text
 
 
@@ -273,7 +273,7 @@ def test_divergent_event_date_wins_on_the_page(client, user, garden):
         day=date(2026, 5, 9),
         show_in_calendar=True,
         action=PlantingEventAction(
-            planting=garden.planting.pk, kind="sowing", actual_date=date(2026, 5, 12)
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 5, 12)
         ),
     )
     client.force_login(user)
@@ -509,7 +509,7 @@ def test_the_panel_prefers_the_label_the_filters_show(client, user, garden):
         show_in_calendar=True,
         links=[("area", outside.pk)],
         action=PlantingEventAction(
-            planting=garden.planting.pk, kind="sowing", actual_date=date(2026, 5, 12)
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 5, 12)
         ),
     ).entry
     client.force_login(user)

@@ -208,7 +208,7 @@ def garden(user):
         uploads=[],
         submission_key=uuid4(),
         action=PlantingEventAction(
-            planting=annual.pk, kind="transplant", actual_date=date(2026, 3, 4)
+            plantings=(annual.pk,), kind="transplant", actual_date=date(2026, 3, 4)
         ),
     ).entry
     event_entry.refresh_from_db()
@@ -543,7 +543,7 @@ def test_event_links_its_planting_page_and_the_event_anchor(client, garden, toke
 
 def test_event_reports_the_diary_entry_created_with_it(client, garden, token):
     entry = garden["event_entry"]
-    event = entry.event
+    event = entry.events.get().event
 
     record = read(client, token, f"{API}/events/{event.pk}/").json()
 
@@ -599,6 +599,7 @@ def test_observation_links_its_targets_and_its_diary_page(client, garden, token)
         "body",
         "show_in_calendar",
         "event",
+        "events",
         "links",
         "created_at",
         "updated_at",
@@ -623,7 +624,8 @@ def test_observation_reports_the_event_it_was_captured_with(client, garden, toke
 
     record = read(client, token, f"{API}/observations/{entry.pk}/").json()
 
-    assert record["event"] == entry.event_id
+    assert record["event"] == entry.events.get().event_id
+    assert record["events"] == [entry.events.get().event_id]
     assert {"type": "planting", "id": garden["annual"].pk} in record["links"]
 
 
@@ -847,7 +849,7 @@ def test_event_filters(client, garden, token):
     annual_events = identifiers(read(client, token, f"{API}/events/", planting=garden["annual"].pk))
     assert set(annual_events) == {
         garden["sowing"].pk,
-        garden["event_entry"].event_id,
+        garden["event_entry"].events.get().event_id,
     }
     assert identifiers(read(client, token, f"{API}/events/", kind="sowing")) == [
         garden["sowing"].pk
@@ -855,14 +857,14 @@ def test_event_filters(client, garden, token):
     assert set(identifiers(read(client, token, f"{API}/events/", year=2026))) == {
         garden["sowing"].pk,
         garden["harvest"].pk,
-        garden["event_entry"].event_id,
+        garden["event_entry"].events.get().event_id,
     }
     assert identifiers(read(client, token, f"{API}/events/", crop=garden["bean"].pk)) == [
         garden["closing"].pk
     ]
     assert set(
         identifiers(read(client, token, f"{API}/events/", area=garden["greenhouse"].pk))
-    ) == {garden["sowing"].pk, garden["event_entry"].event_id}
+    ) == {garden["sowing"].pk, garden["event_entry"].events.get().event_id}
     assert set(identifiers(read(client, token, f"{API}/events/", area=garden["border"].pk))) == {
         garden["harvest"].pk,
         garden["closing"].pk,
@@ -998,7 +1000,8 @@ def test_plantings_list_does_not_fan_out_queries(client, garden, token, django_a
 def test_observations_list_does_not_fan_out_queries(
     client, garden, token, django_assert_num_queries
 ):
-    with django_assert_num_queries(4):
+    # One more query lists each entry's events beside its links.
+    with django_assert_num_queries(5):
         response = read(client, token, f"{API}/observations/")
     assert response.status_code == 200
     few = query_count(client, token, f"{API}/observations/", q="pricked")

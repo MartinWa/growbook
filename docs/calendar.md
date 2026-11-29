@@ -19,19 +19,20 @@ behavior — saving, retries, navigation between pages — is in
   day it was done and moves it there; **Reopen task** puts it back on the planned date. A
   task may link one growing area, crop, variety or planting, and the link is what the area,
   crop, variety and planting filters match.
-- **One item for one save.** When an observation records a planting event, the calendar
-  shows a single item that opens both the observation and the event. The item sits on the
-  event's date, so it follows the event when the two dates differ; the observation is
-  placed on its own date only when the linked event falls outside the shown month.
-  Clearing **Show in calendar** later keeps the event and removes only the observation's
-  own label.
-- **One item for one planting on one day.** An observation tagged with a planting is shown
-  together with a single event of that planting on the observation's own date, even when
-  the observation was written before the calendar existed. Only one clear match is paired:
-  when the planting has several events that day, or the observation links several
-  plantings, the records stay separate rather than guessing which event was meant. An
-  observation that recorded the event itself always keeps it, and an event paired with
-  one observation is never paired with a second.
+- **One item for the first recorded event.** When an observation records planting events,
+  the calendar pairs it with the first of them and shows a single item that opens both. The
+  item sits on that event's date, so it follows the event when the two dates differ; the
+  observation is placed on its own date only when the event falls outside the shown month.
+  Any further events the same observation recorded appear as the events they are, each on
+  its own date. Clearing **Show in calendar** later keeps the events and removes only the
+  observation's own label.
+- **One item for one planting on one day.** An observation that recorded no event but is
+  tagged with a planting is shown together with a single event of that planting on the
+  observation's own date, even when the observation was written before the calendar
+  existed. Only one clear match is paired: when the planting has several events that day,
+  or the observation links several plantings, the records stay separate rather than
+  guessing which event was meant. An event already paired with one observation is never
+  paired with a second.
 - **Photo-only observations without a title** are labelled with their localized date, so
   they still have a name in the month.
 - **Today** is marked, and month and weekday names follow the interface language.

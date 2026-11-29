@@ -12,7 +12,7 @@
   const cycle = "status started_on completed_on category_ids status_control".split(" ");
   const tags = "link_areas link_crops link_varieties link_plantings".split(" ");
   const fields = {
-    capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", ...tags,
+    capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", "action_plantings", ...tags,
       ...planting.map(name => `planting-${name}`), ...event.map(name => `event-${name}`), ...event.map(name => `first_event-${name}`),
       ...cycle.map(name => `cycle-${name}`)],
     entry: ["date", "title", "body", "show_in_calendar", "remove_photos", ...tags],
@@ -153,7 +153,7 @@
         // Scalar controls must never silently drop extra values from an untrusted snapshot.
         for (const [name, entries] of Object.entries({...draft.fields, ...draft.tokens})) {
           const inputs = controls(form, name);
-          const multi = tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
+          const multi = tags.includes(name) || name === "action_plantings" || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
           // One checkbox or radio stores no value when cleared, so 0 and 1 are both valid.
           const choice = inputs.some(input => ["checkbox", "radio"].includes(input.type));
           if (!multi && (choice ? entries.length > 1 : entries.length !== 1)) throw new Error("scalar");
@@ -222,7 +222,8 @@
         form.append(input);
         return;
       }
-      if (!inputs.length && !(tags.includes(name) || name.endsWith("category_ids"))) return;
+      const recreated = name === "action_plantings";
+      if (!inputs.length && !(recreated || tags.includes(name) || name.endsWith("category_ids"))) return;
       if (!inputs.length && !form.querySelector(`#id_${name}`)) return;
       const input = inputs[0];
       if (input?.tagName === "SELECT") {
@@ -234,7 +235,7 @@
           }
         }
         for (const option of input.options) option.selected = entries.includes(option.value);
-      } else if (inputs.some(item => ["checkbox", "radio"].includes(item.type)) || tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos") {
+      } else if (recreated || inputs.some(item => ["checkbox", "radio"].includes(item.type)) || tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos") {
         for (const value of entries) {
           if (inputs.some(item => item.value === value)) continue;
           const row = document.createElement("label");

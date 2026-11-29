@@ -40,6 +40,8 @@ ENTRY_RELATIONS = (
     "links__crop",
     "links__variety__crop",
     "links__planting__crop",
+    "events__event",
+    "events__planting__crop",
 )
 
 
@@ -175,6 +177,7 @@ def entry_edit(request, pk):
                     links=form.selected_links,
                     uploads=values["photos"],
                     remove_photo_ids=values["remove_photos"],
+                    event_rows=form.selected_event_rows,
                     expected_updated_at=values["expected_updated_at"],
                     submission_key=values["submission_key"],
                 )

@@ -62,7 +62,7 @@ answered with `401` rather than `405`.
 | `/api/v1/varieties/`, `/api/v1/varieties/<id>/` | Varieties with their crop |
 | `/api/v1/areas/`, `/api/v1/areas/<id>/` | Growing areas with their parent |
 | `/api/v1/plantings/`, `/api/v1/plantings/<id>/` | Plantings with cycle, crop, variety and area |
-| `/api/v1/events/`, `/api/v1/events/<id>/` | Planting events, including the linked diary entry |
+| `/api/v1/events/`, `/api/v1/events/<id>/` | Planting events, including the observation that recorded each one |
 | `/api/v1/evaluations/` | Plantings whose stored evaluation is not empty (read-only) |
 | `/api/v1/observations/`, `/api/v1/observations/<id>/` | Diary observations and what each one links to |
 
@@ -154,6 +154,12 @@ stable order per resource, so a client can page without duplicates.
 - Identifiers are stable integers, except a planting cycle, which is a UUID.
 - `url` fields are absolute links to the corresponding interface page, built from the
   request, so they work behind any hostname.
+- An observation records the planting events written with it. `event` is the first of them,
+  or `null` when there is none, so a client that predates `events` still reads what it
+  expects; `events` lists all of them in the order they were recorded. An event's
+  `diary_entry` is the observation that recorded it, or `null`. Both directions are
+  read-only here: events are written on their planting's page or through `/events/`, never
+  through an observation write.
 
 ## Errors
 

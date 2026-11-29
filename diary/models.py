@@ -14,15 +14,6 @@ class DiaryEntry(ValidatedModel):
     body = models.TextField(_("Note"), blank=True)
     search_text = models.TextField(editable=False, blank=True, default="")
     show_in_calendar = models.BooleanField(_("Show in calendar"), default=False)
-    # Written once by the capture save that created the event; never user-editable.
-    event = models.OneToOneField(
-        "garden.PlantingEvent",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="diary_entry",
-        verbose_name=_("Planting event"),
-    )
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     submission_key = models.UUIDField(unique=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -136,6 +127,33 @@ class DiaryLink(ValidatedModel):
 
     def __str__(self):
         return str(self.target)
+
+
+class DiaryEntryEvent(ValidatedModel):
+    """One event an entry recorded for a planting, editable only through its entry."""
+
+    entry = models.ForeignKey(DiaryEntry, on_delete=models.CASCADE, related_name="events")
+    event = models.ForeignKey(
+        "garden.PlantingEvent",
+        on_delete=models.CASCADE,
+        related_name="diary_entry_events",
+        verbose_name=_("Planting event"),
+    )
+    # Like DiaryLink, a linked planting outlives the entry and cannot be deleted under it.
+    planting = models.ForeignKey(
+        "garden.Planting",
+        on_delete=models.PROTECT,
+        related_name="+",
+        verbose_name=_("Planting"),
+    )
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = _("Diary entry event")
+        verbose_name_plural = _("Diary entry events")
+        constraints = [
+            models.UniqueConstraint(fields=["event"], name="diary_entry_event_unique_event"),
+        ]
 
 
 class DiarySubmission(ValidatedModel):

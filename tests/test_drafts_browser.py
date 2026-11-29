@@ -712,7 +712,7 @@ def test_optional_capture_fields_and_upload_counts_restore(
         )
         writing_field = "planting-notes"
     else:
-        page.locator('[name="action_planting"]').select_option(str(planting.pk))
+        page.locator(f'[name="action_plantings"][value="{planting.pk}"]').check()
         page.locator('[name="event-kind"]').select_option("sowing")
         page.locator('[name="event-actual_date"]').fill("2026-02-03")
         page.locator('[name="event-note"]').fill(WRITING)
@@ -728,7 +728,7 @@ def test_optional_capture_fields_and_upload_counts_restore(
         expect(page.locator('[name="planting-quantity"]')).to_have_value("0")
         expect(page.locator("[data-draft-photos]")).to_be_visible()
     else:
-        expect(page.locator('[name="action_planting"]')).to_have_value(str(planting.pk))
+        expect(page.locator(f'[name="action_plantings"][value="{planting.pk}"]')).to_be_checked()
         expect(page.locator('[name="event-actual_date"]')).to_have_value("2026-02-03")
 
 
@@ -753,7 +753,7 @@ def test_unavailable_capture_action_keeps_selection_and_writing(page, live_serve
     page.reload()
     page.locator("[data-planting-action] > summary").click()
     page.locator('[name="planting_action"]').select_option("event")
-    page.locator('[name="action_planting"]').select_option(str(planting.pk))
+    page.locator(f'[name="action_plantings"][value="{planting.pk}"]').check()
     page.locator('[name="event-note"]').fill(WRITING)
     page.locator("#id_body").fill("Synthetic event observation")
     key = token(page)
@@ -762,10 +762,8 @@ def test_unavailable_capture_action_keeps_selection_and_writing(page, live_serve
     )
     page.reload()
     expect(page.locator('[name="event-note"]')).to_have_value(WRITING)
-    expect(page.locator('[name="action_planting"]')).to_have_value(str(planting.pk))
-    expect(page.locator('[name="action_planting"] option:checked')).to_contain_text(
-        "Unavailable selection"
-    )
+    expect(page.locator(f'[name="action_plantings"][value="{planting.pk}"]')).to_be_checked()
+    expect(page.locator("[data-existing-plantings]")).to_contain_text("Unavailable selection")
     assert token(page) == key
     page.locator("#save-entry").click()
     expect(page.locator("#capture-errors")).not_to_be_empty()
@@ -885,14 +883,14 @@ def test_failed_native_capture_discard_resets_action_writing(page, user, action)
     page.locator('[name="planting_action"]').select_option(action)
     if action == "new":
         field, saved = "planting-notes", ""
-    else:
+    elif action == "cycle":
         page.locator('[name="action_planting"]').select_option(str(planting.pk))
-        if action == "cycle":
-            field, saved = f"cycle-evaluation_{planting.pk}", "Saved evaluation"
-            expect(page.locator(f'[name="{field}"]')).to_have_count(1)
-            page.locator('[data-cycle-preset="complete"]').click()
-        else:
-            field, saved = "event-note", ""
+        field, saved = f"cycle-evaluation_{planting.pk}", "Saved evaluation"
+        expect(page.locator(f'[name="{field}"]')).to_have_count(1)
+        page.locator('[data-cycle-preset="complete"]').click()
+    else:
+        page.locator(f'[name="action_plantings"][value="{planting.pk}"]').check()
+        field, saved = "event-note", ""
     page.locator(f'[name="{field}"]').fill(WRITING)
     page.locator("#id_date").fill("")
     key = token(page)
