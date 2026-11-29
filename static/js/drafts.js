@@ -11,6 +11,7 @@
   const event = "kind planned_date actual_date area note".split(" ");
   const cycle = "status started_on completed_on category_ids status_control".split(" ");
   const tags = "link_areas link_crops link_varieties link_plantings".split(" ");
+  const row = /^event-row-\d+-(?:planting|kind|planned_date|actual_date|note|remove)$/;
   const fields = {
     capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", "action_plantings", ...tags,
       ...planting.map(name => `planting-${name}`), ...event.map(name => `event-${name}`), ...event.map(name => `first_event-${name}`),
@@ -70,7 +71,7 @@
     const batch = kind === "planting" ? form.elements.namedItem("batch_planting")?.value || "" : "";
     const identity = `${kind}:${new URL(form.action).pathname}${batch ? `:batch:${batch}` : ""}`;
     const key = `${prefix}${user}:${identity}`;
-    const allowField = name => fields[kind].includes(name) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
+    const allowField = name => fields[kind].includes(name) || (kind === "entry" && row.test(name)) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
     const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" ||
       ["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("member_version_");
     const notice = form.querySelector("[data-draft-notice]");

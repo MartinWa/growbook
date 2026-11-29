@@ -11,6 +11,7 @@ from browser_helpers import browser_page, login
 from django.db import close_old_connections
 from playwright.sync_api import expect
 
+from diary.actions import PlantingEventAction
 from diary.models import DiaryEntry
 from diary.services import create_entry, update_entry
 from garden.models import Planting
@@ -1127,6 +1128,38 @@ def test_lost_entry_edit_response_recovers_the_original_version_and_key(page, li
     page.locator('#entry-form button[type="submit"]').click()
     expect(page).to_have_url(live_server.url + entry.get_absolute_url())
     assert drafts(page) == {} and database(lambda: DiaryEntry.objects.count()) == 1
+
+
+def test_entry_event_rows_are_written_and_removed_as_part_of_the_draft(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        planting = create_planting(actor=user, crop=crop, start_year=2026).record
+        return create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(plantings=(planting.pk,), kind="sowing"),
+        ).entry
+
+    entry = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-0-note"]').fill(WRITING)
+    page.locator('[name="event-row-0-kind"]').select_option("harvest_start")
+    page.locator('[name="event-row-0-remove"]').check()
+    page.locator('[name="event-row-1-kind"]').select_option("other")
+    page.locator('[name="event-row-1-note"]').fill("Unsaved added event")
+    key = token(page)
+    page.reload()
+    ready(page)
+    expect(page.locator('[name="event-row-0-note"]')).to_have_value(WRITING)
+    expect(page.locator('[name="event-row-0-kind"]')).to_have_value("harvest_start")
+    expect(page.locator('[name="event-row-0-remove"]')).to_be_checked()
+    expect(page.locator('[name="event-row-1-kind"]')).to_have_value("other")
+    expect(page.locator('[name="event-row-1-note"]')).to_have_value("Unsaved added event")
+    assert token(page) == key
 
 
 def test_calendar_choice_restores_checked_and_unchecked(page):

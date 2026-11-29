@@ -458,9 +458,10 @@ def test_month_query_count_is_fixed_for_a_full_month(user, garden, django_assert
     variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
     for day in (5, 12, 22):
         make_task(user, day=date(2026, 5, day), links=(("variety", variety.pk),))
-    # Events, entries, tasks, and one link query for entries and one for tasks; the
-    # linked variety and planting labels load their crop with the same query.
-    with django_assert_num_queries(5):
+    # Events, entries, tasks, one link query and one event-row query for entries and one
+    # link query for tasks; the linked variety and planting labels load their crop with the
+    # same query.
+    with django_assert_num_queries(6):
         items = month_items(2026, 5)
         # Rendering every label must not re-fetch a linked variety's crop.
         labels = [item.meta for item in items]
@@ -511,6 +512,32 @@ def test_a_claimed_event_does_not_make_a_pair_unambiguous(user, garden):
     assert sorted(value.pk for value in items if value.kind == "entry") == [tagged.pk]
     assert [value.event for value in items if value.kind == "event"] == [second]
     assert [value.entry for value in items if value.kind == "combined"] == [linked]
+
+
+def test_every_event_an_observation_recorded_stays_out_of_inference(user, garden):
+    other = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, label="Synthetic second"
+    ).record
+    recorded = make_entry(
+        user,
+        day=date(2026, 5, 9),
+        title="Shared sowing",
+        show_in_calendar=True,
+        action=PlantingEventAction(
+            plantings=(garden.planting.pk, other.pk),
+            kind="sowing",
+            actual_date=date(2026, 5, 9),
+        ),
+    )
+    second = recorded.events.get(planting=other).event
+    tagged = tag_entry(user, make_entry(user, day=date(2026, 5, 9), show_in_calendar=True), other)
+    items = month_items(2026, 5)
+    assert sorted(item.kind for item in items) == ["combined", "entry", "event"]
+    # The observation keeps its own first event, and its other event is never handed to
+    # another observation that merely tagged the same planting on the same day.
+    assert [value.event for value in items if value.kind == "event"] == [second]
+    assert [value.entry for value in items if value.kind == "entry"] == [tagged]
+    assert [value.entry for value in items if value.kind == "combined"] == [recorded]
 
 
 def test_two_planting_links_with_one_event_do_not_pair(user, garden):

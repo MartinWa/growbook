@@ -458,7 +458,7 @@ class CaptureForm(TaggedForm):
             else:
                 if action == "cycle" and not cleaned.get("action_planting"):
                     self.add_error("action_planting", _("Choose a valid record."))
-                elif action == "event" and not cleaned.get("action_plantings"):
+                elif action == "event" and not self.selected_plantings(cleaned):
                     self.add_error("action_plantings", _("Choose at least one planting."))
                 elif action == "new" and not self.first_event_form.is_valid():
                     self.add_error(None, _("Check the planting action fields."))
@@ -478,7 +478,7 @@ class CaptureForm(TaggedForm):
                     cleaned["action"] = NewPlantingAction(**values, **event_values)
                 elif action == "event":
                     cleaned["action"] = PlantingEventAction(
-                        plantings=tuple(planting.pk for planting in cleaned["action_plantings"]),
+                        plantings=tuple(self.selected_plantings(cleaned)),
                         **selected_form.cleaned_data,
                     )
                 else:
@@ -494,6 +494,14 @@ class CaptureForm(TaggedForm):
         if not cleaned.get("body") and not cleaned.get("camera") and not cleaned.get("library"):
             raise forms.ValidationError(_("Write a note or add at least one photo."))
         return cleaned
+
+    def selected_plantings(self, cleaned):
+        """The planting ids an event action records, including a page rendered before it."""
+        chosen = [planting.pk for planting in cleaned.get("action_plantings") or ()]
+        if not chosen and cleaned.get("action_planting"):
+            # A page loaded before one save could record several plantings submits this field.
+            chosen = [cleaned["action_planting"]]
+        return chosen
 
     def action_error(self, error):
         from core.forms import form_error
@@ -535,6 +543,14 @@ def _eligible(model, current_ids):
     return model.objects.filter(Q(is_archived=False) | Q(pk__in=current_ids))
 
 
+def _event_id(value):
+    """The event a row names, read from its initial data or from a submission."""
+    try:
+        return int(value) if value not in (None, "") else None
+    except TypeError, ValueError:
+        return None
+
+
 class EntryEventForm(forms.Form):
     """One event row of an observation: kept and changed, removed, or newly added."""
 
@@ -565,14 +581,18 @@ class EntryEventForm(forms.Form):
     )
     remove = forms.BooleanField(label=_("Remove this event"), required=False)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, plantings=None, **kwargs):
         super().__init__(*args, **kwargs)
         field = self.fields["planting"]
         field.label_from_instance = self._planting_label
-        # A recorded event keeps its planting; only an added row chooses one.
-        self.recorded = bool(self.initial.get("event"))
-        if self.recorded:
-            field.queryset = Planting.objects.filter(pk=self.initial.get("planting"))
+        # A recorded event keeps the planting its own event names, whatever position the row
+        # holds in a repeated submission; only an added row chooses one.
+        posted = self.data.get(self.add_prefix("event")) if self.is_bound else None
+        named = _event_id(self.initial.get("event") or posted)
+        self.recorded_planting = (plantings or {}).get(named)
+        if self.recorded_planting is not None:
+            field.queryset = Planting.objects.filter(pk=self.recorded_planting)
+            self.initial["planting"] = self.recorded_planting
             field.disabled = True
         describe_fields(self)
 
@@ -600,7 +620,7 @@ class EntryEventForm(forms.Form):
             self.add_error("kind", _("Choose an event type."))
         if not data.get("planned_date") and not data.get("actual_date"):
             self.add_error("actual_date", _("Set a planned date, an actual date, or both."))
-        if not self.recorded and not data.get("planting"):
+        if not data.get("event") and not data.get("planting"):
             self.add_error("planting", _("Choose a planting for the new event."))
         return data
 
@@ -664,6 +684,7 @@ class EntryEditForm(TaggedForm):
                 for name, (_model, kind, _label) in TAG_FIELDS.items()
             }
         )
+        recorded = list(entry.events.select_related("event"))
         self.event_formset = EntryEventFormSet(
             self.data if self.is_bound else None,
             initial=[
@@ -676,9 +697,12 @@ class EntryEditForm(TaggedForm):
                     "actual_date": link.event.actual_date,
                     "note": link.event.note,
                 }
-                for link in entry.events.select_related("event")
+                for link in recorded
             ],
             prefix="event-row",
+            # Each row reads its planting from the event it posts, so a row that moved in
+            # the submission still renders and replays with the same values.
+            form_kwargs={"plantings": {link.event_id: link.planting_id for link in recorded}},
         )
 
     @property

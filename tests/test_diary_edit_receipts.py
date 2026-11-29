@@ -381,17 +381,29 @@ def test_a_removed_event_row_deletes_the_event_and_its_entry_row(user, event_pla
     assert event_planting.updated_at > before
 
 
-def test_a_removed_event_row_with_a_stale_version_is_rejected(user, event_planting):
+def test_a_removed_event_row_with_a_stale_version_rolls_the_edit_back(user, event_planting):
     entry, event = entry_with_event(user, event_planting)
     update_entry(
         **payload(entry, user, event_rows=[event_row(event, event_planting, kind="harvest_start")])
     )
     entry.refresh_from_db()
+    before = (entry.body, entry.updated_at)
+    links = list(entry.links.values_list("planting_id", flat=True))
     with pytest.raises(RegisterConflict):
         update_entry(
-            **payload(entry, user, event_rows=[event_row(event, event_planting, remove=True)])
+            **payload(
+                entry,
+                user,
+                body="Note the removal must not save",
+                event_rows=[event_row(event, event_planting, remove=True)],
+            )
         )
     assert PlantingEvent.objects.filter(pk=event.pk).exists()
+    entry.refresh_from_db()
+    assert (entry.body, entry.updated_at) == before
+    assert list(entry.events.values_list("event_id", flat=True)) == [event.pk]
+    assert list(entry.links.values_list("planting_id", flat=True)) == links
+    assert DiaryEditSubmission.objects.count() == 1
 
 
 def test_a_retried_event_row_edit_replays_without_writing_twice(

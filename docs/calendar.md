@@ -24,8 +24,8 @@ behavior — saving, retries, navigation between pages — is in
   item sits on that event's date, so it follows the event when the two dates differ; the
   observation is placed on its own date only when the event falls outside the shown month.
   Any further events the same observation recorded appear as the events they are, each on
-  its own date. Clearing **Show in calendar** later keeps the events and removes only the
-  observation's own label.
+  its own date, and no other observation is ever paired with them. Clearing **Show in
+  calendar** later keeps the events and removes only the observation's own label.
 - **One item for one planting on one day.** An observation that recorded no event but is
   tagged with a planting is shown together with a single event of that planting on the
   observation's own date, even when the observation was written before the calendar

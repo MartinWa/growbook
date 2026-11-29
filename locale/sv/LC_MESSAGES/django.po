@@ -822,6 +822,9 @@ msgstr ""
 "Utvärderingen är samlad för hela odlingen. Ändrad yta eller överordnad yta "
 "påverkar även tidigare års vyer; flytthistorik sparas inte."
 
+msgid "Event row"
+msgstr "Händelserad"
+
 msgid "Event type"
 msgstr "Händelsetyp"
 

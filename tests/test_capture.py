@@ -637,6 +637,31 @@ def test_event_action_requires_a_selected_planting(client, user, event_plantings
     assert not PlantingEvent.objects.exists()
 
 
+def test_a_page_loaded_before_the_upgrade_still_replays_its_event_submission(
+    client, user, event_plantings
+):
+    planting = event_plantings[0]
+    # A form rendered before one save could record several plantings submits this field.
+    data = {
+        "submission_key": str(uuid4()),
+        "date": "2026-05-09",
+        "body": "Synthetic observation",
+        "planting_action": "event",
+        "action_planting": planting.pk,
+        "event-kind": "sowing",
+        "event-actual_date": "2026-05-09",
+    }
+    client.force_login(user)
+    first = client.post(reverse("diary:capture"), data)
+    assert first.status_code == 302
+    assert PlantingEvent.objects.filter(planting=planting).count() == 1
+
+    replay = client.post(reverse("diary:capture"), data)
+    assert replay.status_code == 302
+    assert PlantingEvent.objects.filter(planting=planting).count() == 1
+    assert DiaryEntry.objects.count() == 1
+
+
 def test_event_action_copies_the_shared_note_into_every_recorded_event(
     client, user, event_plantings
 ):

@@ -19,8 +19,7 @@ from core.photo_storage import (
 )
 from core.writes import validated_write
 from garden.models import Crop, GrowingArea, Planting, Variety
-from garden.services import RegisterConflict
-from garden.services.events import delete_planting_event, write_event
+from garden.services.events import delete_event_within_transaction, write_event
 
 from .actions import action_payload, execute_action, normalize_action
 from .models import (
@@ -450,7 +449,7 @@ def _normalize_event_rows(rows):
             continue
         errors = {}
         if not remove:
-            if planting_id is None:
+            if planting_id is None and event_id is None:
                 errors["planting"] = _("Choose a planting for the new event.")
             if not kind:
                 errors["kind"] = _("Choose an event type.")
@@ -480,7 +479,9 @@ def _event_rows_payload(rows):
     return [
         {
             "event": row["event"],
-            "planting": row["planting_id"],
+            # A recorded row is named by its event, and the form cannot re-post its
+            # disabled planting, so only a new row contributes the planting.
+            "planting": row["planting_id"] if row["event"] is None else None,
             "kind": row["kind"],
             "planned_date": row["planned_date"].isoformat() if row["planned_date"] else None,
             "actual_date": row["actual_date"].isoformat() if row["actual_date"] else None,
@@ -493,7 +494,7 @@ def _event_rows_payload(rows):
 
 def _resolve_event_rows(entry, rows):
     """Pair each row with an event this entry holds; a new row names its own planting."""
-    held = {link.event_id: link for link in entry.events.select_related("planting", "event")}
+    held = {link.event_id: link for link in entry.events.select_related("planting")}
     resolved = []
     for row in rows:
         if row["event"] is None:
@@ -501,7 +502,6 @@ def _resolve_event_rows(entry, rows):
                 planting = Planting.objects.get(pk=row["planting_id"])
             except Planting.DoesNotExist as exc:
                 raise ValidationError({"planting": _("Choose a valid record.")}) from exc
-            recorded = None
         else:
             link = held.get(row["event"])
             if link is None:
@@ -511,20 +511,20 @@ def _resolve_event_rows(entry, rows):
                         "Reload it before saving."
                     )
                 )
-            planting, recorded = link.planting, link.event
-        resolved.append({**row, "planting": planting, "recorded": recorded})
+            planting = link.planting
+        resolved.append({**row, "planting": planting})
     return resolved
 
 
-def _unlink_event_rows(entry, rows, resolved_links):
-    """Add, keep and unlink rows; the events to delete are returned for after the save."""
-    # A row that removes an event is refused here, while the edit can still roll back, so a
-    # stale version never leaves the entry saved with the removal silently skipped.
+def _write_event_rows(entry, rows, resolved_links):
+    """Delete the removed events, drop the other rows and write the kept ones.
+
+    Everything happens in the caller's entry transaction, so a removal that another
+    writer made stale rolls the edit back instead of leaving the entry saved without it.
+    """
     for row in rows:
-        if row["remove"] and row["recorded"].updated_at != row["expected_updated_at"]:
-            raise RegisterConflict(
-                _("This record changed while the form was open. Reload it before saving again.")
-            )
+        if row["remove"]:
+            delete_event_within_transaction(row["event"], row["expected_updated_at"])
     kept = [row for row in rows if not row["remove"]]
     entry.events.exclude(event_id__in=[row["event"] for row in kept if row["event"]]).delete()
     for row in kept:
@@ -541,13 +541,6 @@ def _unlink_event_rows(entry, rows, resolved_links):
         event = write_event(values)
         _save_entry_events(entry, (event,))
         resolved_links[("planting", row["planting"].pk)] = row["planting"]
-    return [(row["event"], row["expected_updated_at"]) for row in rows if row["remove"]]
-
-
-def _remove_events(actor, removals):
-    """Delete removed events once the entry saved; the garden delete runs outside a transaction."""
-    for event_id, expected_updated_at in removals:
-        delete_planting_event(actor=actor, pk=event_id, expected_updated_at=expected_updated_at)
 
 
 def _write_entry_edit(
@@ -567,13 +560,13 @@ def _write_entry_edit(
     key,
     fingerprint,
 ):
-    """Write the entry, its links and its event rows; return the events still to delete."""
+    """Write the entry, its links and its event rows in one transaction."""
     with transaction.atomic(), validated_write():
         entry = _entry_for_editor(actor, pk)
         _fresh_editor(actor, entry)
         retry = _check_edit_receipt(key, actor, fingerprint)
         if retry is not None:
-            return retry, ()
+            return retry
         if entry.updated_at != expected_updated_at:
             raise EntryConflict(
                 _(
@@ -601,9 +594,8 @@ def _write_entry_edit(
             )
 
         entry.links.all().delete()
-        removals = ()
         if resolved_events is not None:
-            removals = tuple(_unlink_event_rows(entry, resolved_events, resolved_links))
+            _write_event_rows(entry, resolved_events, resolved_links)
         _save_links(entry, resolved_links)
 
         removed = [photo for photo in photos if photo.pk in remove_photo_ids]
@@ -629,7 +621,7 @@ def _write_entry_edit(
         )
         receipt.full_clean()
         receipt.save()
-        return entry, removals
+        return entry
 
 
 def update_entry(
@@ -650,8 +642,8 @@ def update_entry(
     """Edit atomically; an identical key/payload/version retry returns the current entry.
 
     ``event_rows`` is the submitted set of event rows: the entry keeps exactly those, and
-    a row marked for removal also deletes its event once the entry itself is saved. A
-    caller that does not edit events passes nothing and leaves them untouched.
+    a row marked for removal also deletes its event in the same transaction. A caller that
+    does not edit events passes nothing and leaves them untouched.
     """
     _outside_transaction(actor)
     pk = _positive_id(pk)
@@ -698,7 +690,7 @@ def update_entry(
                         if retry is not None:
                             return retry
                     with published_uploads(staged) as rows:
-                        entry, removals = _write_entry_edit(
+                        entry = _write_entry_edit(
                             actor=actor,
                             pk=pk,
                             date=date,
@@ -727,7 +719,7 @@ def update_entry(
                     show_in_calendar=show_in_calendar,
                     events=events,
                 )
-                entry, removals = _write_entry_edit(
+                entry = _write_entry_edit(
                     actor=actor,
                     pk=pk,
                     date=date,
@@ -745,7 +737,6 @@ def update_entry(
                 )
         finally:
             discard_unreferenced_bundles(folders)
-    _remove_events(actor, removals)
     return entry
 
 

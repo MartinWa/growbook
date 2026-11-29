@@ -6,8 +6,10 @@ import pytest
 from django.urls import reverse
 
 from core.media import private_path
+from diary.actions import PlantingEventAction
 from diary.models import DiaryEditSubmission, DiaryEntry, DiarySubmission
 from diary.services import create_entry, update_entry
+from garden.models import PlantingEvent
 from garden.services import create_area, create_crop, create_planting, create_variety
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -512,3 +514,76 @@ def test_anonymous_edit_and_delete_redirect_to_login(client):
         response = client.get(reverse(name, args=[1]))
         assert response.status_code == 302
         assert "login" in response.url
+
+
+def event_rows(count, initial):
+    """The management form the edit page renders around its event rows."""
+    return {
+        "event-row-TOTAL_FORMS": str(count),
+        "event-row-INITIAL_FORMS": str(initial),
+        "event-row-MIN_NUM_FORMS": "0",
+        "event-row-MAX_NUM_FORMS": "1000",
+    }
+
+
+def recorded_row(link, index=0):
+    event = link.event
+    return {
+        f"event-row-{index}-event": link.event_id,
+        f"event-row-{index}-expected_updated_at": event.updated_at.isoformat(),
+        f"event-row-{index}-kind": event.kind,
+        f"event-row-{index}-planned_date": "",
+        f"event-row-{index}-actual_date": (event.actual_date or "").isoformat()
+        if event.actual_date
+        else "",
+        f"event-row-{index}-note": event.note,
+    }
+
+
+def test_a_removed_event_row_replays_the_same_post_without_conflict(client, user, garden_records):
+    entry = create_entry(
+        author=user,
+        date=date(2026, 5, 9),
+        body="Synthetic observation",
+        uploads=[],
+        submission_key=uuid4(),
+        action=PlantingEventAction(
+            plantings=(garden_records.planting.pk,), kind="sowing", actual_date=date(2026, 5, 9)
+        ),
+    ).entry
+    link = entry.events.select_related("event").get()
+    data = edit_data(
+        entry,
+        **event_rows(2, 1),
+        **recorded_row(link),
+        **{"event-row-0-remove": "on"},
+    )
+    client.force_login(user)
+    first = client.post(reverse("diary:edit", args=[entry.pk]), data)
+    assert first.status_code == 302
+    assert not PlantingEvent.objects.filter(pk=link.event_id).exists()
+
+    # The same submission again answers with the saved observation instead of a conflict.
+    second = client.post(reverse("diary:edit", args=[entry.pk]), data)
+    assert second.status_code == 302
+    assert second.url == entry.get_absolute_url()
+    assert DiaryEditSubmission.objects.count() == 1
+    assert not PlantingEvent.objects.exists()
+
+
+def test_an_added_event_row_error_reaches_the_htmx_error_response(client, user):
+    entry = make_entry(user)
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:edit", args=[entry.pk]),
+        edit_data(
+            entry,
+            **event_rows(1, 0),
+            **{"event-row-0-kind": "sowing", "event-row-0-note": "Synthetic added"},
+        ),
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 422
+    # The row error itself is listed, not only the general prompt to check the rows.
+    assert b'data-field-errors="event-row-0-actual_date"' in response.content
+    assert not PlantingEvent.objects.exists()
