@@ -286,9 +286,9 @@ def _planting_context(pk):
     paths = area_paths(list(GrowingArea.objects.all()))
     record.area_path = paths.get(record.area_id, "")
     record.display_label = record.label or _("Planting %(number)s") % {"number": record.pk}
-    # Planting photos lead; a variety image stands in only when the planting has none.
+    # Planting photos lead; the variety's first image stands in only when the planting has none.
     record.gallery_photos = list(record.photos.all()) or (
-        list(record.variety.photos.all()) if record.variety_id is not None else []
+        list(record.variety.photos.all())[:1] if record.variety_id is not None else []
     )
     events = list(
         record.events.annotate(event_date=Coalesce("actual_date", "planned_date")).order_by(

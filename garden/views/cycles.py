@@ -8,6 +8,7 @@ from django.db import OperationalError
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods
@@ -107,9 +108,17 @@ def cycle_form(request, pk, action=None):
             completed_on=cycle.completed_on,
             category_ids=list(cycle.categories.values_list("pk", flat=True)),
         )
-        form = CycleEditForm(
-            request.POST if request.method == "POST" else None, cycle=cycle, initial=initial
-        )
+        data = request.POST if request.method == "POST" else None
+        if data is not None and data.get("status_control"):
+            # The status control resolves its dates when the change is saved, not when the
+            # page was rendered, so an overnight draft cannot submit yesterday.
+            data = request.POST.copy()
+            if data.get("status") == PlantingCycle.Status.PLANNED:
+                data["started_on"] = ""
+                data["completed_on"] = ""
+            elif not data.get("started_on"):
+                data["started_on"] = timezone.localdate().isoformat()
+        form = CycleEditForm(data, cycle=cycle, initial=initial)
         title = _("Edit cycle")
     context.update(
         kind="cycle-transition" if action else "cycle",

@@ -8,7 +8,7 @@
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const member = /^(?:cycle-)?(?:evaluation|member_version)_[1-9]\d{0,18}$/;
   const planting = "crop start_year variety area lifespan end_year label generated_label quantity notes evaluation status started_on completed_on category_ids".split(" ");
-  const event = "kind planned_date actual_date note".split(" ");
+  const event = "kind planned_date actual_date area note".split(" ");
   const cycle = "status started_on completed_on category_ids".split(" ");
   const tags = "link_areas link_crops link_varieties link_plantings".split(" ");
   const fields = {
@@ -71,7 +71,7 @@
     const identity = `${kind}:${new URL(form.action).pathname}${batch ? `:batch:${batch}` : ""}`;
     const key = `${prefix}${user}:${identity}`;
     const allowField = name => fields[kind].includes(name) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
-    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" ||
+    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" ||
       ["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("member_version_");
     const notice = form.querySelector("[data-draft-notice]");
     const status = notice.querySelector("[data-draft-status]");

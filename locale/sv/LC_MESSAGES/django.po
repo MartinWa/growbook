@@ -717,6 +717,9 @@ msgstr "Välj en sort av den valda grödan eller lämna fältet tomt."
 msgid "Recording an area here also changes the planting's current area."
 msgstr "En yta som anges här ändrar även odlingens aktuella yta."
 
+msgid "Reload the planting before changing its area."
+msgstr "Läs om odlingen innan du ändrar dess yta."
+
 msgid "Choose an active area for a new association."
 msgstr "Välj en aktiv yta för en ny koppling."
 

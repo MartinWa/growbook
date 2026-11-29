@@ -12,6 +12,7 @@ from core.writes import validated_write
 from ..models import GrowingArea, Planting, PlantingEvent, PlantingSubmission
 from ._shared import (
     PlantingResult,
+    RegisterConflict,
     _active_actor,
     _current,
     _identifier,
@@ -21,20 +22,35 @@ from ._shared import (
 )
 from .plantings import validate_area_assignment
 
+UNSPECIFIED = object()
+
 
 def write_event(values, pk=None, expected_updated_at=None, planting_expected_updated_at=None):
     """Validate and save within the caller's serialized transaction; no receipt."""
-    owner = _current(Planting, values["planting_id"], planting_expected_updated_at)
+    owner = _current(Planting, values["planting_id"])
     record = _current(PlantingEvent, pk, expected_updated_at) if pk is not None else PlantingEvent()
     if pk is not None and record.planting_id != values["planting_id"]:
         raise ValidationError({"planting": _("Choose a valid record.")})
+    previous_area_id = record.area_id
     for field, value in values.items():
         setattr(record, field, value)
-    validate_area_assignment(record.area_id, owner.area_id)
+    # Only an area recorded by this save moves the planting. Editing an older event keeps
+    # the planting where it is now, and its stored area needs no new eligibility check.
+    records_area = "area_id" in values and record.area_id != previous_area_id
+    if records_area:
+        validate_area_assignment(record.area_id, owner.area_id)
+    moves_planting = records_area and record.area_id is not None and record.area_id != owner.area_id
+    if moves_planting:
+        # The planting write needs a fresh version; an unrelated edit does not, so a token
+        # left over from an older form never blocks changing an event's note.
+        if planting_expected_updated_at is None:
+            raise ValidationError(
+                {"planting_expected_updated_at": _("Reload the planting before changing its area.")}
+            )
+        _current(Planting, owner.pk, planting_expected_updated_at)
     record.full_clean()
     record.save()
-    # A recorded area becomes the planting's current area; earlier events keep their own.
-    if record.area_id is not None and record.area_id != owner.area_id:
+    if moves_planting:
         owner.area_id = record.area_id
         owner.save(update_fields=["area", "updated_at"])
     else:
@@ -52,8 +68,8 @@ def _save_event(
     note,
     submission_key,
     expected_updated_at,
-    area,
-    planting_expected_updated_at,
+    area=UNSPECIFIED,
+    planting_expected_updated_at=None,
 ):
     _outside_transaction(actor)
     planting_id = _identifier(planting, "planting", model=Planting)
@@ -74,21 +90,27 @@ def _save_event(
         "actual_date": actual_date,
         "note": note.strip(),
     }
-    area_id = _identifier(area, "area", optional=True, model=GrowingArea)
-    # Receipts issued before events recorded an area carry no key; keep them replayable
-    # by only writing the key when it says something, which is when it clears a stored area.
-    stored_area_id = (
-        PlantingEvent.objects.filter(pk=pk).values_list("area_id", flat=True).first()
-        if pk is not None
-        else None
-    )
-    if area_id is not None or stored_area_id is not None:
-        values["area_id"] = area_id
+    if area is not UNSPECIFIED:
+        values["area_id"] = _identifier(area, "area", optional=True, model=GrowingArea)
     key = receipts.submission_key(submission_key)
     fingerprint = _planting_fingerprint("event", pk, expected_updated_at, values)
+    # Receipts issued before events recorded an area carry no area key. A submission that
+    # leaves the area unset is the same payload without it, so accept that digest too.
+    legacy_fingerprint = (
+        _planting_fingerprint(
+            "event", pk, expected_updated_at, {k: v for k, v in values.items() if k != "area_id"}
+        )
+        if values.get("area_id") is None and "area_id" in values
+        else None
+    )
     with transaction.atomic(), validated_write():
         _active_actor(actor)
-        retry = _planting_receipt(key, actor, "event", fingerprint)
+        try:
+            retry = _planting_receipt(key, actor, "event", fingerprint)
+        except RegisterConflict:
+            if legacy_fingerprint is None:
+                raise
+            retry = _planting_receipt(key, actor, "event", legacy_fingerprint)
         if retry is not None:
             return retry
         record = write_event(values, pk, expected_updated_at, planting_expected_updated_at)
@@ -108,7 +130,7 @@ def create_planting_event(
     planned_date=None,
     actual_date=None,
     note="",
-    area=None,
+    area=UNSPECIFIED,
     submission_key=None,
     planting_expected_updated_at=None,
 ):
@@ -136,7 +158,7 @@ def edit_planting_event(
     planned_date=None,
     actual_date=None,
     note="",
-    area=None,
+    area=UNSPECIFIED,
     submission_key=None,
     planting_expected_updated_at=None,
     expected_updated_at,

@@ -455,8 +455,6 @@ def edit_event_record(request, record, data, expected):
             kind=data["kind"],
             planned_date=data.get("planned_date"),
             actual_date=data.get("actual_date"),
-            # The event API does not carry a growing area, so an edit keeps the recorded one.
-            area=record.area_id,
             note=data.get("note", ""),
             expected_updated_at=expected,
         )

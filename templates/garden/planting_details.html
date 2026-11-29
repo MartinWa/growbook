@@ -9,7 +9,7 @@
       <input type="hidden" name="next" value="{{ destination|default:cycle.get_absolute_url }}">
       <input type="hidden" name="submission_key" value="{{ cycle_status_key }}">
       <input type="hidden" name="expected_updated_at" value="{{ cycle.updated_at.isoformat }}">
-      <input type="hidden" name="started_on" value="{% if cycle.started_on %}{{ cycle.started_on|date:'Y-m-d' }}{% else %}{% now 'Y-m-d' %}{% endif %}">
+      <input type="hidden" name="status_control" value="1">
       {% for category in cycle.categories.all %}<input type="hidden" name="category_ids" value="{{ category.pk }}">{% endfor %}
       <span class="planting-status planting-status-{{ cycle.status }}"><span class="visually-hidden">{% translate 'Current status' %}: </span>{{ cycle.get_status_display }}</span>
       {% if cycle.status == 'planned' %}<button type="submit" name="status" value="ongoing" class="btn btn-outline">{% translate 'Ongoing' %}</button>{% else %}<button type="submit" name="status" value="planned" class="btn btn-outline">{% translate 'Planned' %}</button>{% endif %}

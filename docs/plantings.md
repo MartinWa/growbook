@@ -59,8 +59,8 @@ no placeholder records are created.
 
 The status beside the planting title is also a control: choosing the other of **Planned**
 and **Ongoing** moves the whole cycle there, keeping its custom categories. Moving to
-Ongoing sets the start date to today; returning to Planned clears the start and completion
-dates. **Completed** cycles offer no control and are left through the completion form only.
+Ongoing sets the start date to today when the change is saved; returning to Planned clears
+the start and completion dates. **Completed** cycles offer no control and are left through the completion form only.
 
 **Start cycle** changes Planned to Ongoing and asks for the start date, defaulting to today
 in the garden's timezone. **End planting cycle** changes Ongoing to Completed and asks for
@@ -87,9 +87,11 @@ and other milestones. Each member of a batch has its own events.
   change the growing year, the cycle status or each other.
 - The event list shows one **Date** column: the actual date when it is known and the
   planned date otherwise. Rows are ordered by the date they show; both dates stay editable.
-- An event may record the growing area it happened in. Recording an area also makes it the
-  planting's current area, and earlier events keep the area they recorded. An archived
-  area, or an area with child areas, is refused as a new area for an event.
+- An event may record the growing area it happened in. A newly recorded area also makes it
+  the planting's current area; editing an older event keeps the planting where it is now,
+  and earlier events keep the area they recorded. An archived area, or an area with child
+  areas, is refused as a new area for an event; clearing an event's area leaves the
+  planting's current area alone.
 - Repeated event types are allowed. Events can be edited and deleted, with confirmation for
   deletion.
 - Events appear in the [calendar](calendar.md#what-appears).
