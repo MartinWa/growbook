@@ -66,6 +66,14 @@ def members(user, planting_catalog):
     return one, two
 
 
+@pytest.fixture
+def event_plantings(user, planting_catalog):
+    return [
+        create_planting(actor=user, crop=planting_catalog[0], start_year=2026, label=label).record
+        for label in ("Synthetic one", "Synthetic two", "Synthetic three")
+    ]
+
+
 def status_action(members, status="completed", **kwargs):
     one, two = members
     cycle = PlantingCycle.objects.get(pk=one.cycle_id)
@@ -131,7 +139,9 @@ def test_repeated_events_all_statuses_independent_dates_and_deduplicated_tag(
         started_on=date(2025, 3, 1) if status == "ongoing" else None,
         completed_on=date(2025, 9, 1) if status == "completed" else None,
     ).record
-    action = PlantingEventAction(planting=planting.pk, kind=kind, planned_date=date(2025, 12, 31))
+    action = PlantingEventAction(
+        plantings=(planting.pk,), kind=kind, planned_date=date(2025, 12, 31)
+    )
     for _ in range(2):
         entry = capture(user, action, links=[planting]).entry
         assert entry.links.count() == 1
@@ -291,7 +301,7 @@ def test_text_capture_and_action_retries_succeed_while_media_is_locked(
     elif kind in {"event", "cycle"}:
         member = create_planting(actor=user, crop=crop, start_year=2026).record
         action = (
-            PlantingEventAction(planting=member.pk, kind="sowing")
+            PlantingEventAction(plantings=(member.pk,), kind="sowing")
             if kind == "event"
             else CycleStatusAction(
                 planting=member.pk,
@@ -378,7 +388,7 @@ def test_http_new_event_cycle_and_native_choice_updates(client, user, members, p
             **base,
             "submission_key": str(uuid4()),
             "planting_action": "event",
-            "action_planting": members[0].pk,
+            "action_plantings": [members[0].pk],
             "event-kind": "sowing",
             "event-actual_date": "2026-01-02",
         },
@@ -729,7 +739,7 @@ def test_cycle_action_preserves_categories_and_entry_edits_do_not_repeat_events(
         category_ids=[category.pk],
         expected_updated_at=cycle.updated_at,
     )
-    entry = capture(user, PlantingEventAction(planting=one.pk, kind="sowing")).entry
+    entry = capture(user, PlantingEventAction(plantings=(one.pk,), kind="sowing")).entry
     update_entry(
         actor=user,
         pk=entry.pk,
@@ -771,7 +781,11 @@ def test_native_date_defaults_follow_backdated_diary_date(
         )
     else:
         values.update(
-            {"action_planting": members[0].pk, "event-kind": "sowing", "event-actual_date": actual}
+            {
+                "action_plantings": [members[0].pk],
+                "event-kind": "sowing",
+                "event-actual_date": actual,
+            }
         )
     response = client.post(reverse("diary:capture"), values)
     assert response.status_code == 302
@@ -796,7 +810,7 @@ def test_a_new_planting_can_carry_its_first_event(user, planting_catalog):
         date(2026, 1, 2),
         "Synthetic first event",
     )
-    assert result.entry.event_id == event.pk
+    assert result.entry.events.get().event_id == event.pk
 
 
 def test_a_retried_first_event_is_neither_duplicated_nor_relinked(user, planting_catalog):
@@ -810,7 +824,7 @@ def test_a_retried_first_event_is_neither_duplicated_nor_relinked(user, planting
     assert first.created is True and replay.created is False
     assert replay.entry.pk == first.entry.pk
     assert Planting.objects.count() == PlantingEvent.objects.count() == 1
-    assert DiaryEntry.objects.get().event_id == PlantingEvent.objects.get().pk
+    assert DiaryEntry.objects.get().events.get().event_id == PlantingEvent.objects.get().pk
 
 
 def test_a_first_event_keeps_the_older_action_fingerprint_when_absent(user, planting_catalog):
@@ -847,7 +861,7 @@ def test_capture_accepts_a_first_event_for_a_new_planting(client, user, planting
     assert response.status_code == 302
     event = PlantingEvent.objects.get()
     assert event.note == "Synthetic first event"
-    assert DiaryEntry.objects.get().event_id == event.pk
+    assert DiaryEntry.objects.get().events.get().event_id == event.pk
 
 
 @pytest.mark.parametrize("override", [False, True])
@@ -900,3 +914,48 @@ def test_an_invalid_first_event_names_the_field_in_the_summary(client, user, pla
     assert response.status_code == 422
     assert b'data-field-errors="first_event-actual_date"' in response.content
     assert Planting.objects.count() == 0
+
+
+def test_one_event_action_records_the_same_event_for_every_selected_planting(user, event_plantings):
+    note = "Synthetic shared note"
+    result = capture(
+        user,
+        PlantingEventAction(
+            plantings=tuple(planting.pk for planting in event_plantings),
+            kind="harvest_start",
+            planned_date=date(2026, 1, 5),
+            note=note,
+        ),
+    )
+    events = list(PlantingEvent.objects.order_by("pk"))
+    assert len(events) == 3
+    assert {
+        (event.kind, event.note, event.planned_date, event.actual_date) for event in events
+    } == {("harvest_start", note, date(2026, 1, 5), date(2026, 1, 2))}
+    assert {event.planting_id for event in events} == {planting.pk for planting in event_plantings}
+    assert set(result.entry.events.values_list("event_id", "planting_id")) == {
+        (event.pk, event.planting_id) for event in events
+    }
+    assert result.entry.events.count() == 3
+    assert set(result.entry.links.values_list("planting_id", flat=True)) == {
+        planting.pk for planting in event_plantings
+    }
+    assert result.entry.links.count() == 3
+
+
+def test_a_duplicate_planting_in_an_event_action_is_rejected_before_writing(user, event_plantings):
+    one, two, _other = event_plantings
+    with pytest.raises(ValidationError):
+        capture(
+            user,
+            PlantingEventAction(plantings=(one.pk, one.pk, two.pk), kind="sowing"),
+        )
+    assert not DiaryEntry.objects.exists() and not DiarySubmission.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_an_event_action_without_plantings_is_rejected_before_writing(user):
+    with pytest.raises(ValidationError):
+        capture(user, PlantingEventAction(plantings=(), kind="sowing"))
+    assert not DiaryEntry.objects.exists() and not DiarySubmission.objects.exists()
+    assert not PlantingEvent.objects.exists()

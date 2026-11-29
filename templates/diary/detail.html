@@ -10,6 +10,21 @@
   </header>
   {% if entry.body %}<div class="entry-body">{{ entry.body|linebreaksbr }}</div>{% endif %}
   {% include 'diary/_links.html' with entry=entry %}
+  {% if entry.events.all %}
+  <section class="entry-events">
+    <h2>{% translate 'Planting events' %}</h2>
+    <ul>
+      {% for link in entry.events.all %}
+      <li>
+        <a href="{{ link.planting.get_absolute_url }}">{{ link.planting }}</a>
+        · {{ link.event.get_kind_display }}
+        · <time datetime="{{ link.event.actual_date|default:link.event.planned_date|date:'Y-m-d' }}">{{ link.event.actual_date|default:link.event.planned_date }}</time>
+        {% if link.event.note %}<span class="muted">{{ link.event.note }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   <div class="photo-grid entry-photos">
   {% for photo in entry.photos.all %}
   <figure>

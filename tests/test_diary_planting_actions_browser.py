@@ -252,6 +252,7 @@ def test_event_independent_dates_and_choice_loading_failure_preserves_draft(
     expect(page.locator("#save-entry")).to_be_disabled()
     page.unroute("**/capture/")
     page.locator('[name="planting_action"]').select_option("event")
+    page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
     page.locator('[name="event-kind"]').select_option("replanting")
     page.locator("#id_date").fill("2026-01-02")
     expect(page.locator('[name="event-actual_date"]')).to_have_value("2026-01-02")
@@ -320,6 +321,7 @@ def test_cancelled_cycle_load_releases_save_and_ignores_late_responses(
     elif next_action == "new":
         page.locator('[name="planting-crop"]').select_option(str(catalog[0]))
     elif next_action == "event":
+        page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
         page.locator('[name="event-kind"]').select_option("sowing")
     pending_saves = []
     page.route("**/capture/", lambda route: pending_saves.append(route))
@@ -389,7 +391,7 @@ def test_no_javascript_native_planting_actions(
         if action == "new":
             page.locator('[name="planting-variety"]').select_option(str(catalog[1]))
         elif action == "event":
-            page.locator('[name="action_planting"]').select_option(str(catalog[2]))
+            page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
             page.locator('[name="event-kind"]').select_option("replanting")
         else:
             page.locator('[name="action_planting"]').select_option(str(catalog[2]))

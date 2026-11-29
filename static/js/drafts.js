@@ -11,8 +11,11 @@
   const event = "kind planned_date actual_date area note".split(" ");
   const cycle = "status started_on completed_on category_ids status_control".split(" ");
   const tags = "link_areas link_crops link_varieties link_plantings".split(" ");
+  const row = /^event-row-\d+-(?:event|planting|kind|planned_date|actual_date|note|remove)$/;
+  const rowIndex = /^event-row-(\d+)-/;
+  const rowToken = /^event-row-(\d+)-expected_updated_at$/;
   const fields = {
-    capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", ...tags,
+    capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", "action_plantings", ...tags,
       ...planting.map(name => `planting-${name}`), ...event.map(name => `event-${name}`), ...event.map(name => `first_event-${name}`),
       ...cycle.map(name => `cycle-${name}`)],
     entry: ["date", "title", "body", "show_in_calendar", "remove_photos", ...tags],
@@ -70,8 +73,8 @@
     const batch = kind === "planting" ? form.elements.namedItem("batch_planting")?.value || "" : "";
     const identity = `${kind}:${new URL(form.action).pathname}${batch ? `:batch:${batch}` : ""}`;
     const key = `${prefix}${user}:${identity}`;
-    const allowField = name => fields[kind].includes(name) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
-    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" ||
+    const allowField = name => fields[kind].includes(name) || (kind === "entry" && row.test(name)) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
+    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" || kind === "entry" && rowToken.test(name) ||
       ["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("member_version_");
     const notice = form.querySelector("[data-draft-notice]");
     const status = notice.querySelector("[data-draft-status]");
@@ -82,6 +85,8 @@
     const discard = notice.querySelector("[data-draft-discard]");
     const state = {dirty: false};
     states.add(state);
+    const totals = form.querySelector('[name="event-row-TOTAL_FORMS"]');
+    const renderedTotals = totals?.value;
     let baseline = values(form, allowField);
     let initialTokens = values(form, allowToken);
     let retained = form.dataset.draftBound === "true";
@@ -153,10 +158,11 @@
         // Scalar controls must never silently drop extra values from an untrusted snapshot.
         for (const [name, entries] of Object.entries({...draft.fields, ...draft.tokens})) {
           const inputs = controls(form, name);
-          const multi = tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
+          const multi = tags.includes(name) || name === "action_plantings" || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
           // One checkbox or radio stores no value when cleared, so 0 and 1 are both valid.
           const choice = inputs.some(input => ["checkbox", "radio"].includes(input.type));
-          if (!multi && (choice ? entries.length > 1 : entries.length !== 1)) throw new Error("scalar");
+          // A row that no longer exists keeps no control to apply to; its value is unused.
+          if (!multi && inputs.length && (choice ? entries.length > 1 : entries.length !== 1)) throw new Error("scalar");
           if (allowToken(name) && (entries.length !== 1 || entries[0].length > 100)) throw new Error("token");
           if (inputs.length === 1 && ["date", "number"].includes(inputs[0].type)) {
             const probe = inputs[0].cloneNode();
@@ -186,6 +192,16 @@
       discard.hidden = !announced;
       updateWarning();
     }
+    function persisted(allowed) {
+      // Only the rows inside the submission's own count belong to the edit it repeats. A row
+      // a later save rendered is outside it, and storing it would turn the next reload's
+      // identical retry into a different one.
+      const count = kind === "entry" ? Number(totals?.value || 0) : Infinity;
+      return name => {
+        const index = rowIndex.exec(name)?.[1];
+        return allowed(name) && (index === undefined || Number(index) < count);
+      };
+    }
     function persist(force = false) {
       if (restoring || loggedOut || confirmed) return;
       update();
@@ -197,8 +213,8 @@
         uploads.camera = counts.camera;
         uploads.library = Math.max(counts.camera + counts.library, (expectedUploads.camera || 0) + (expectedUploads.library || 0)) - counts.camera;
       }
-      const draft = {version: 1, identity, user, fields: values(form, allowField), tokens: values(form, allowToken),
-        uploads, attempted, unsaved: state.dirty};
+      const draft = {version: 1, identity, user, fields: values(form, persisted(allowField)),
+        tokens: values(form, persisted(allowToken)), uploads, attempted, unsaved: state.dirty};
       // Preserve old writing while also recovering new work on the current server values.
       if (archived.length) draft.previous = archived;
       const serialized = JSON.stringify(draft);
@@ -222,8 +238,10 @@
         form.append(input);
         return;
       }
-      if (!inputs.length && !(tags.includes(name) || name.endsWith("category_ids"))) return;
-      if (!inputs.length && !form.querySelector(`#id_${name}`)) return;
+      const recreated = name === "action_plantings";
+      const rowField = kind === "entry" && (row.test(name) || rowToken.test(name));
+      if (!inputs.length && !(recreated || rowField || tags.includes(name) || name.endsWith("category_ids"))) return;
+      if (!inputs.length && !(rowField || form.querySelector(`#id_${name}`))) return;
       const input = inputs[0];
       if (input?.tagName === "SELECT") {
         for (const value of entries) {
@@ -234,7 +252,15 @@
           }
         }
         for (const option of input.options) option.selected = entries.includes(option.value);
-      } else if (inputs.some(item => ["checkbox", "radio"].includes(item.type)) || tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos") {
+      } else if (rowField && !inputs.length) {
+        // A row the page no longer renders still belongs to the submission it was sent with.
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = name;
+        field.value = entries[0] || "";
+        field.setAttribute("data-draft-retry-row", "");
+        form.append(field);
+      } else if (recreated || inputs.some(item => ["checkbox", "radio"].includes(item.type)) || tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos") {
         for (const value of entries) {
           if (inputs.some(item => item.value === value)) continue;
           const row = document.createElement("label");
@@ -283,6 +309,40 @@
         field.append(label, text);
         copy.append(field);
       } });
+    }
+    function reopenRows(draft) {
+      // The submission is repeated whole: the page can render fewer rows than the draft names,
+      // and a row it now renders as recorded can have been sent as a new one.
+      const rendered = Number(totals?.value || 0);
+      let named = 0;
+      for (const name of Object.keys(draft.fields)) {
+        const index = rowIndex.exec(name)?.[1];
+        if (index === undefined) continue;
+        named = Math.max(named, Number(index) + 1);
+        if (!name.endsWith("-planting")) continue;
+        const identity = draft.fields[name.replace(/-planting$/, "-event")] || [];
+        const select = form.querySelector(`[name="${name}"]`);
+        if (select?.disabled && !identity.some(String)) select.disabled = false;
+      }
+      // Only the rows the draft sent belong to a repeated submission: rows a later save added
+      // to the page carry their own events and would make the retry a different edit.
+      const count = draft.attempted && named ? named : Math.max(rendered, named);
+      if (totals && count !== rendered) totals.value = String(count);
+    }
+    function resetRows() {
+      form.querySelectorAll("[data-draft-retry-row]").forEach(input => input.remove());
+      if (totals && renderedTotals !== undefined) totals.value = renderedTotals;
+    }
+    function staleRows(draft) {
+      // A row whose recorded event changed elsewhere keeps the values the server rendered, so
+      // an old draft can never overwrite a newer event and never carries a stale version.
+      const current = values(form, allowToken);
+      const stale = new Set();
+      for (const [name, entries] of Object.entries(draft.tokens)) {
+        const index = rowToken.exec(name)?.[1];
+        if (index !== undefined && !same(entries, current[name])) stale.add(index);
+      }
+      return stale;
     }
     function compatible(draft) {
       const current = values(form, allowToken);
@@ -350,8 +410,17 @@
             if (!compatible(draft)) showCopy(draft);
             restoreMembers(draft);
           }
-          for (const [name, entries] of Object.entries(draft.fields)) setField(name, entries);
-          for (const [name, entries] of Object.entries(draft.tokens)) setField(name, entries);
+          // An uncertain submission repeats exactly what it sent, so an identical retry can
+          // still replay; only writing that was never sent defers to the served rows.
+          const stale = draft.attempted ? new Set() : staleRows(draft);
+          const apply = (name, entries) => {
+            const index = rowIndex.exec(name)?.[1];
+            if (index !== undefined && stale.has(index)) return;
+            setField(name, entries);
+          };
+          for (const [name, entries] of Object.entries(draft.fields)) apply(name, entries);
+          for (const [name, entries] of Object.entries(draft.tokens)) apply(name, entries);
+          if (kind === "entry") reopenRows(draft);
           expectedUploads = draft.uploads;
           recoveringUploads = missingPhotos();
           retained = draft.unsaved;
@@ -374,6 +443,7 @@
       expectedUploads = {};
       recoveringUploads = false;
       resetMembers();
+      resetRows();
       copy.hidden = true;
       copy.replaceChildren();
       storage(store => store.removeItem(key));

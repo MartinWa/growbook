@@ -6,9 +6,17 @@ import pytest
 from django.urls import reverse
 
 from core.media import private_path
+from diary.actions import PlantingEventAction
 from diary.models import DiaryEditSubmission, DiaryEntry, DiarySubmission
 from diary.services import create_entry, update_entry
-from garden.services import create_area, create_crop, create_planting, create_variety
+from garden.models import PlantingEvent
+from garden.services import (
+    create_area,
+    create_crop,
+    create_planting,
+    create_variety,
+    edit_planting_event,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -512,3 +520,188 @@ def test_anonymous_edit_and_delete_redirect_to_login(client):
         response = client.get(reverse(name, args=[1]))
         assert response.status_code == 302
         assert "login" in response.url
+
+
+def event_rows(count, initial):
+    """The management form the edit page renders around its event rows."""
+    return {
+        "event-row-TOTAL_FORMS": str(count),
+        "event-row-INITIAL_FORMS": str(initial),
+        "event-row-MIN_NUM_FORMS": "0",
+        "event-row-MAX_NUM_FORMS": "1000",
+    }
+
+
+def recorded_row(link, index=0):
+    event = link.event
+    return {
+        f"event-row-{index}-event": link.event_id,
+        f"event-row-{index}-expected_updated_at": event.updated_at.isoformat(),
+        f"event-row-{index}-kind": event.kind,
+        f"event-row-{index}-planned_date": "",
+        f"event-row-{index}-actual_date": (event.actual_date or "").isoformat()
+        if event.actual_date
+        else "",
+        f"event-row-{index}-note": event.note,
+    }
+
+
+def test_a_removed_event_row_replays_the_same_post_without_conflict(client, user, garden_records):
+    entry = create_entry(
+        author=user,
+        date=date(2026, 5, 9),
+        body="Synthetic observation",
+        uploads=[],
+        submission_key=uuid4(),
+        action=PlantingEventAction(
+            plantings=(garden_records.planting.pk,), kind="sowing", actual_date=date(2026, 5, 9)
+        ),
+    ).entry
+    link = entry.events.select_related("event").get()
+    data = edit_data(
+        entry,
+        **event_rows(2, 1),
+        **recorded_row(link),
+        **{"event-row-0-remove": "on"},
+    )
+    client.force_login(user)
+    first = client.post(reverse("diary:edit", args=[entry.pk]), data)
+    assert first.status_code == 302
+    assert not PlantingEvent.objects.filter(pk=link.event_id).exists()
+
+    # The same submission again answers with the saved observation instead of a conflict.
+    second = client.post(reverse("diary:edit", args=[entry.pk]), data)
+    assert second.status_code == 302
+    assert second.url == entry.get_absolute_url()
+    assert DiaryEditSubmission.objects.count() == 1
+    assert not PlantingEvent.objects.exists()
+
+
+def test_an_added_event_row_error_reaches_the_htmx_error_response(client, user):
+    entry = make_entry(user)
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:edit", args=[entry.pk]),
+        edit_data(
+            entry,
+            **event_rows(1, 0),
+            **{"event-row-0-kind": "sowing", "event-row-0-note": "Synthetic added"},
+        ),
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 422
+    # The row error itself is listed, not only the general prompt to check the rows.
+    assert b'data-field-errors="event-row-0-actual_date"' in response.content
+    assert not PlantingEvent.objects.exists()
+
+
+def test_an_identical_retry_binds_each_row_to_the_event_it_posts(client, user, garden_records):
+    crop = garden_records.crop
+    second = create_planting(actor=user, crop=crop, start_year=2026, label="Synthetic second")
+    third = create_planting(actor=user, crop=crop, start_year=2026, label="Synthetic third")
+    entry = create_entry(
+        author=user,
+        date=date(2026, 5, 9),
+        body="Synthetic observation",
+        uploads=[],
+        submission_key=uuid4(),
+        action=PlantingEventAction(
+            plantings=(garden_records.planting.pk,), kind="sowing", actual_date=date(2026, 5, 9)
+        ),
+    ).entry
+    link = entry.events.select_related("event").get()
+    data = edit_data(
+        entry,
+        **event_rows(2, 1),
+        **recorded_row(link),
+        **{
+            "event-row-1-kind": "other",
+            "event-row-1-actual_date": "2026-05-09",
+            "event-row-1-planting": second.record.pk,
+            "event-row-1-note": "Synthetic added",
+        },
+    )
+    client.force_login(user)
+    assert client.post(reverse("diary:edit", args=[entry.pk]), data).status_code == 302
+    added = PlantingEvent.objects.get(planting=second.record)
+
+    # A later edit replaces the added event with one on another planting, so the retry's
+    # second row no longer matches the row at that position.
+    entry.refresh_from_db()
+    link.refresh_from_db()
+    update_entry(
+        actor=user,
+        pk=entry.pk,
+        date=entry.date,
+        body=entry.body,
+        links=[("planting", garden_records.planting.pk), ("planting", third.record.pk)],
+        event_rows=[
+            {
+                "event": link.event_id,
+                "planting": None,
+                "expected_updated_at": link.event.updated_at,
+                "kind": link.event.kind,
+                "planned_date": link.event.planned_date,
+                "actual_date": link.event.actual_date,
+                "note": link.event.note,
+                "remove": False,
+            },
+            {
+                "event": added.pk,
+                "planting": None,
+                "expected_updated_at": added.updated_at,
+                "kind": added.kind,
+                "planned_date": added.planned_date,
+                "actual_date": added.actual_date,
+                "note": added.note,
+                "remove": True,
+            },
+            {
+                "event": None,
+                "planting": third.record.pk,
+                "expected_updated_at": None,
+                "kind": "replanting",
+                "planned_date": None,
+                "actual_date": date(2026, 5, 9),
+                "note": "Synthetic replaced",
+                "remove": False,
+            },
+        ],
+        expected_updated_at=entry.updated_at,
+        submission_key=uuid4(),
+    )
+    assert not PlantingEvent.objects.filter(pk=added.pk).exists()
+    receipts = DiaryEditSubmission.objects.count()
+
+    retry = client.post(reverse("diary:edit", args=[entry.pk]), data)
+    assert retry.status_code == 302
+    assert retry.url == entry.get_absolute_url()
+    assert DiaryEditSubmission.objects.count() == receipts
+
+
+def test_the_edit_page_renders_a_changed_event(client, user, garden_records):
+    entry = create_entry(
+        author=user,
+        date=date(2026, 5, 9),
+        body="Synthetic observation",
+        uploads=[],
+        submission_key=uuid4(),
+        action=PlantingEventAction(
+            plantings=(garden_records.planting.pk,), kind="sowing", actual_date=date(2026, 5, 9)
+        ),
+    ).entry
+    link = entry.events.select_related("event").get()
+    edit_planting_event(
+        actor=user,
+        pk=link.event_id,
+        planting=garden_records.planting,
+        kind="sowing",
+        actual_date=date(2026, 5, 9),
+        note="Changed elsewhere",
+        expected_updated_at=link.event.updated_at,
+    )
+    client.force_login(user)
+    page = client.get(reverse("diary:edit", args=[entry.pk]))
+    row = page.context["form"].event_formset.forms[0]
+    assert row.initial["note"] == "Changed elsewhere"
+    assert row.initial["expected_updated_at"] > link.event.updated_at

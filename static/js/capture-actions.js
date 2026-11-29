@@ -6,6 +6,7 @@
   const disclosure = form.querySelector("[data-planting-action]");
   const action = form.elements.namedItem("planting_action");
   const planting = form.elements.namedItem("action_planting");
+  const plantings = form.querySelector("[data-existing-plantings]");
   const date = form.elements.namedItem("date");
   const status = form.querySelector("[data-action-status]");
   const load = form.querySelector("[data-action-load]");
@@ -56,8 +57,9 @@
       section.hidden = section.dataset.captureAction !== action.value;
       section.querySelectorAll("input, select, textarea, button").forEach(input => { input.disabled = section.hidden; });
     });
-    form.querySelector("[data-existing-planting]").hidden = !["event", "cycle"].includes(action.value);
-    planting.disabled = !["event", "cycle"].includes(action.value);
+    form.querySelector("[data-existing-planting]").hidden = action.value !== "cycle";
+    planting.disabled = action.value !== "cycle";
+    plantings.hidden = action.value !== "event";
     load.hidden = action.value !== "cycle";
     save.disabled = loading || (action.value === "cycle" && loaded !== planting.value);
     document.dispatchEvent(new CustomEvent("capture:action"));
@@ -113,9 +115,19 @@
     }
     return ready;
   }
+  function carryLegacyPlanting(fields) {
+    // A draft saved before one save could record several plantings names the old field only.
+    if (Object.hasOwn(fields, "action_plantings") || !planting.value) return;
+    const boxes = [...form.querySelectorAll('[name="action_plantings"]')];
+    if (boxes.some(box => box.checked)) return;
+    const match = boxes.find(box => box.value === planting.value);
+    if (match) match.checked = true;
+  }
   form.addEventListener("draft:prepare", event => {
     event.detail.restoreField("planting_action");
     event.detail.restoreField("action_planting");
+    event.detail.restoreField("action_plantings");
+    carryLegacyPlanting(event.detail.fields);
     update();
     if (action.value === "cycle") event.detail.ready = loadCycle();
   });

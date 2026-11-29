@@ -11,9 +11,10 @@ from browser_helpers import browser_page, login
 from django.db import close_old_connections
 from playwright.sync_api import expect
 
-from diary.models import DiaryEntry
+from diary.actions import PlantingEventAction
+from diary.models import DiaryEditSubmission, DiaryEntry
 from diary.services import create_entry, update_entry
-from garden.models import Planting
+from garden.models import Planting, PlantingEvent
 from garden.services import (
     archive_crop,
     archive_variety,
@@ -23,6 +24,7 @@ from garden.services import (
     create_variety,
     delete_planting,
     edit_planting,
+    edit_planting_event,
 )
 from planner import services as planner_services
 from planner.models import PlannedTask
@@ -712,7 +714,7 @@ def test_optional_capture_fields_and_upload_counts_restore(
         )
         writing_field = "planting-notes"
     else:
-        page.locator('[name="action_planting"]').select_option(str(planting.pk))
+        page.locator(f'[name="action_plantings"][value="{planting.pk}"]').check()
         page.locator('[name="event-kind"]').select_option("sowing")
         page.locator('[name="event-actual_date"]').fill("2026-02-03")
         page.locator('[name="event-note"]').fill(WRITING)
@@ -728,7 +730,7 @@ def test_optional_capture_fields_and_upload_counts_restore(
         expect(page.locator('[name="planting-quantity"]')).to_have_value("0")
         expect(page.locator("[data-draft-photos]")).to_be_visible()
     else:
-        expect(page.locator('[name="action_planting"]')).to_have_value(str(planting.pk))
+        expect(page.locator(f'[name="action_plantings"][value="{planting.pk}"]')).to_be_checked()
         expect(page.locator('[name="event-actual_date"]')).to_have_value("2026-02-03")
 
 
@@ -753,7 +755,7 @@ def test_unavailable_capture_action_keeps_selection_and_writing(page, live_serve
     page.reload()
     page.locator("[data-planting-action] > summary").click()
     page.locator('[name="planting_action"]').select_option("event")
-    page.locator('[name="action_planting"]').select_option(str(planting.pk))
+    page.locator(f'[name="action_plantings"][value="{planting.pk}"]').check()
     page.locator('[name="event-note"]').fill(WRITING)
     page.locator("#id_body").fill("Synthetic event observation")
     key = token(page)
@@ -762,10 +764,8 @@ def test_unavailable_capture_action_keeps_selection_and_writing(page, live_serve
     )
     page.reload()
     expect(page.locator('[name="event-note"]')).to_have_value(WRITING)
-    expect(page.locator('[name="action_planting"]')).to_have_value(str(planting.pk))
-    expect(page.locator('[name="action_planting"] option:checked')).to_contain_text(
-        "Unavailable selection"
-    )
+    expect(page.locator(f'[name="action_plantings"][value="{planting.pk}"]')).to_be_checked()
+    expect(page.locator("[data-existing-plantings]")).to_contain_text("Unavailable selection")
     assert token(page) == key
     page.locator("#save-entry").click()
     expect(page.locator("#capture-errors")).not_to_be_empty()
@@ -885,14 +885,14 @@ def test_failed_native_capture_discard_resets_action_writing(page, user, action)
     page.locator('[name="planting_action"]').select_option(action)
     if action == "new":
         field, saved = "planting-notes", ""
-    else:
+    elif action == "cycle":
         page.locator('[name="action_planting"]').select_option(str(planting.pk))
-        if action == "cycle":
-            field, saved = f"cycle-evaluation_{planting.pk}", "Saved evaluation"
-            expect(page.locator(f'[name="{field}"]')).to_have_count(1)
-            page.locator('[data-cycle-preset="complete"]').click()
-        else:
-            field, saved = "event-note", ""
+        field, saved = f"cycle-evaluation_{planting.pk}", "Saved evaluation"
+        expect(page.locator(f'[name="{field}"]')).to_have_count(1)
+        page.locator('[data-cycle-preset="complete"]').click()
+    else:
+        page.locator(f'[name="action_plantings"][value="{planting.pk}"]').check()
+        field, saved = "event-note", ""
     page.locator(f'[name="{field}"]').fill(WRITING)
     page.locator("#id_date").fill("")
     key = token(page)
@@ -1129,6 +1129,386 @@ def test_lost_entry_edit_response_recovers_the_original_version_and_key(page, li
     page.locator('#entry-form button[type="submit"]').click()
     expect(page).to_have_url(live_server.url + entry.get_absolute_url())
     assert drafts(page) == {} and database(lambda: DiaryEntry.objects.count()) == 1
+
+
+def test_entry_event_rows_are_written_and_removed_as_part_of_the_draft(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        planting = create_planting(actor=user, crop=crop, start_year=2026).record
+        return create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(plantings=(planting.pk,), kind="sowing"),
+        ).entry
+
+    entry = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-0-note"]').fill(WRITING)
+    page.locator('[name="event-row-0-kind"]').select_option("harvest_start")
+    page.locator('[name="event-row-0-remove"]').check()
+    page.locator('[name="event-row-1-kind"]').select_option("other")
+    page.locator('[name="event-row-1-note"]').fill("Unsaved added event")
+    key = token(page)
+    page.reload()
+    ready(page)
+    expect(page.locator('[name="event-row-0-note"]')).to_have_value(WRITING)
+    expect(page.locator('[name="event-row-0-kind"]')).to_have_value("harvest_start")
+    expect(page.locator('[name="event-row-0-remove"]')).to_be_checked()
+    expect(page.locator('[name="event-row-1-kind"]')).to_have_value("other")
+    expect(page.locator('[name="event-row-1-note"]')).to_have_value("Unsaved added event")
+    assert token(page) == key
+
+
+def test_a_changed_event_keeps_its_saved_row_and_the_note_still_restores(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        planting = create_planting(actor=user, crop=crop, start_year=2026).record
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(planting.pk,),
+                kind="sowing",
+                actual_date=date(2026, 1, 1),
+                note="Saved event note",
+            ),
+        ).entry
+        return entry, entry.events.get().event, planting
+
+    entry, event, planting = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    database(
+        lambda: edit_planting_event(
+            actor=user,
+            pk=event.pk,
+            planting=planting,
+            kind="sowing",
+            actual_date=date(2026, 1, 1),
+            note="Changed elsewhere",
+            expected_updated_at=event.updated_at,
+        )
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator("#id_body")).to_have_value(WRITING)
+    expect(page.locator('[name="event-row-0-note"]')).to_have_value("Changed elsewhere")
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(lambda: PlantingEvent.objects.get(pk=event.pk).note) == "Changed elsewhere"
+
+
+def test_a_lost_removal_response_keeps_the_key_and_replays(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, start_year=2026).record
+        second = create_planting(
+            actor=user, crop=crop, start_year=2026, label="Synthetic second"
+        ).record
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(first.pk, second.pk), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry, entry.events.order_by("id").first().event_id
+
+    entry, removed_id = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-0-remove"]').check()
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+    assert database(lambda: PlantingEvent.objects.filter(pk=removed_id).exists()) is False
+
+    page.reload()
+    ready(page)
+    assert token(page) == key
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(lambda: PlantingEvent.objects.filter(pk=removed_id).exists()) is False
+
+
+def test_a_lost_add_response_replays_the_row_it_sent(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, start_year=2026).record
+        second = create_planting(
+            actor=user, crop=crop, start_year=2026, label="Synthetic second"
+        ).record
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(first.pk,), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry, second
+
+    entry, second = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-1-planting"]').select_option(str(second.pk))
+    page.locator('[name="event-row-1-kind"]').select_option("other")
+    page.locator('[name="event-row-1-actual_date"]').fill("2026-02-02")
+    page.locator('[name="event-row-1-note"]').fill("Added synthetic event")
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+    assert database(lambda: PlantingEvent.objects.filter(planting=second).count()) == 1
+
+    page.reload()
+    ready(page)
+    assert token(page) == key
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(lambda: PlantingEvent.objects.filter(planting=second).count()) == 1
+    assert database(DiaryEditSubmission.objects.count) == 1
+
+
+def test_a_lost_double_removal_response_replays_both_removals(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, start_year=2026).record
+        second = create_planting(
+            actor=user, crop=crop, start_year=2026, label="Synthetic second"
+        ).record
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(first.pk, second.pk), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry
+
+    entry = database(seed)
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-0-remove"]').check()
+    page.locator('[name="event-row-1-remove"]').check()
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+    assert database(PlantingEvent.objects.count) == 0
+
+    page.reload()
+    ready(page)
+    assert token(page) == key
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(PlantingEvent.objects.count) == 0
+    assert database(DiaryEditSubmission.objects.count) == 1
+
+
+def test_a_replay_leaves_out_the_rows_a_later_save_added(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        plantings = [
+            create_planting(actor=user, crop=crop, start_year=2026, label=label).record
+            for label in ("Synthetic first", "Synthetic second", "Synthetic third")
+        ]
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(plantings[0].pk,), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry, plantings
+
+    entry, plantings = database(seed)
+    second, third = plantings[1], plantings[2]
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-1-planting"]').select_option(str(second.pk))
+    page.locator('[name="event-row-1-kind"]').select_option("other")
+    page.locator('[name="event-row-1-actual_date"]').fill("2026-02-02")
+    page.locator('[name="event-row-1-note"]').fill("Added synthetic event")
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+    assert database(lambda: PlantingEvent.objects.filter(planting=second).count()) == 1
+
+    # Another tab saves a second event, so the page now renders a row the draft never sent.
+    other = page.context.new_page()
+    try:
+        other.goto(live_server.url + entry.get_absolute_url() + "edit/")
+        ready(other)
+        other.locator('[name="event-row-2-planting"]').select_option(str(third.pk))
+        other.locator('[name="event-row-2-kind"]').select_option("other")
+        other.locator('[name="event-row-2-actual_date"]').fill("2026-03-03")
+        other.locator('[name="event-row-2-note"]').fill("Added synthetic second event")
+        other.locator('#entry-form button[type="submit"]').click()
+        expect(other).to_have_url(live_server.url + entry.get_absolute_url())
+    finally:
+        other.close()
+    assert database(lambda: PlantingEvent.objects.filter(planting=third).count()) == 1
+
+    page.reload()
+    ready(page)
+    assert token(page) == key
+    expect(page.locator('[name="event-row-2-planting"]')).to_have_count(1)
+    page.locator('#entry-form button[type="submit"]').click()
+    # The retry repeats the rows the lost submission sent, so it replays instead of conflicting.
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(DiaryEditSubmission.objects.count) == 2
+    assert database(lambda: PlantingEvent.objects.filter(planting=second).count()) == 1
+    # The event the other tab recorded is still part of the observation.
+    assert database(lambda: entry.events.count()) == 3
+
+
+def test_reloading_the_same_draft_twice_keeps_the_rows_it_repeats(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        plantings = [
+            create_planting(actor=user, crop=crop, start_year=2026, label=label).record
+            for label in ("Synthetic first", "Synthetic second", "Synthetic third")
+        ]
+        entry = create_entry(
+            author=user,
+            date=date(2026, 1, 1),
+            body="Saved writing",
+            uploads=[],
+            submission_key=uuid4(),
+            action=PlantingEventAction(
+                plantings=(plantings[0].pk,), kind="sowing", actual_date=date(2026, 1, 1)
+            ),
+        ).entry
+        return entry, plantings
+
+    entry, plantings = database(seed)
+    second, third = plantings[1], plantings[2]
+    page.goto(live_server.url + entry.get_absolute_url() + "edit/")
+    ready(page)
+    page.locator('[name="event-row-1-planting"]').select_option(str(second.pk))
+    page.locator('[name="event-row-1-kind"]').select_option("other")
+    page.locator('[name="event-row-1-actual_date"]').fill("2026-02-02")
+    page.locator('[name="event-row-1-note"]').fill("Added synthetic event")
+    key = token(page)
+
+    def lose_response(route):
+        response = route.fetch()
+        assert response.status == 204
+        route.abort()
+
+    page.route(page.url, lose_response)
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page.locator("#entry-errors")).to_contain_text("connection failed")
+    page.unroute(page.url, lose_response)
+
+    other = page.context.new_page()
+    try:
+        other.goto(live_server.url + entry.get_absolute_url() + "edit/")
+        ready(other)
+        other.locator('[name="event-row-2-planting"]').select_option(str(third.pk))
+        other.locator('[name="event-row-2-kind"]').select_option("other")
+        other.locator('[name="event-row-2-actual_date"]').fill("2026-03-03")
+        other.locator('[name="event-row-2-note"]').fill("Added synthetic second event")
+        other.locator('#entry-form button[type="submit"]').click()
+        expect(other).to_have_url(live_server.url + entry.get_absolute_url())
+    finally:
+        other.close()
+
+    page.reload()
+    ready(page)
+    expect(page.locator('[name="event-row-TOTAL_FORMS"]')).to_have_value("2")
+    page.reload()
+    ready(page)
+    # Closing the page stores the draft again: the row the other save rendered is not part of
+    # the submission this draft repeats, so a second reload still repeats two rows.
+    expect(page.locator('[name="event-row-TOTAL_FORMS"]')).to_have_value("2")
+    stored = next(iter(drafts(page).values()))
+    assert not [name for name in stored["fields"] if name.startswith("event-row-2-")]
+    assert token(page) == key
+    page.locator('#entry-form button[type="submit"]').click()
+    expect(page).to_have_url(live_server.url + entry.get_absolute_url())
+    assert database(DiaryEditSubmission.objects.count) == 2
+    assert database(lambda: entry.events.count()) == 3
+
+
+def test_a_draft_from_the_old_capture_field_selects_the_new_planting(page, live_server, user):
+    def seed():
+        crop, _variety = planting_choices(user)
+        return create_planting(actor=user, crop=crop, start_year=2026).record
+
+    planting = database(seed)
+    page.reload()
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("event")
+    page.locator("#id_body").fill("Legacy draft writing")
+    key, snapshot = next(iter(drafts(page).items()))
+    # A draft stored before one save could record several plantings names the old field only.
+    snapshot["fields"].pop("action_plantings", None)
+    snapshot["fields"]["action_planting"] = [str(planting.pk)]
+    page.locator("#id_body").fill("")
+    page.evaluate(
+        "prefix => Object.keys(sessionStorage)"
+        ".filter(key => key.startsWith(prefix))"
+        ".forEach(key => sessionStorage.removeItem(key))",
+        PREFIX,
+    )
+    page.add_init_script(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(json.dumps(snapshot))})"
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator(f'[name="action_plantings"][value="{planting.pk}"]')).to_be_checked()
+    expect(page.locator("#id_body")).to_have_value("Legacy draft writing")
 
 
 def test_calendar_choice_restores_checked_and_unchecked(page):

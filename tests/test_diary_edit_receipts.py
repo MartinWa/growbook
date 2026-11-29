@@ -12,9 +12,18 @@ from django.db import OperationalError, close_old_connections, connection
 from core import photo_storage
 from core.cleanup import cleanup_orphans
 from core.media import private_path
+from diary.actions import PlantingEventAction
 from diary.models import DiaryEditSubmission, DiaryEntry, DiarySubmission
 from diary.services import EntryConflict, create_entry, delete_entry, update_entry
-from garden.services import archive_crop, create_area, create_crop, delete_crop
+from garden.models import PlantingEvent
+from garden.services import (
+    RegisterConflict,
+    archive_crop,
+    create_area,
+    create_crop,
+    create_planting,
+    delete_crop,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -39,6 +48,46 @@ def payload(record, user, **values):
         "body": "Edited synthetic note",
         "expected_updated_at": record.updated_at,
         "submission_key": uuid4(),
+        **values,
+    }
+
+
+@pytest.fixture
+def event_planting(user, planting_catalog):
+    return create_planting(actor=user, crop=planting_catalog[0], start_year=2026).record
+
+
+def entry_with_event(user, planting, *, kind="sowing", note="Synthetic event note"):
+    entry = make_entry(
+        user, action=PlantingEventAction(plantings=(planting.pk,), kind=kind, note=note)
+    )
+    return entry, entry.events.get().event
+
+
+def event_row(event, planting, **values):
+    return {
+        "event": event.pk,
+        "planting": planting,
+        "expected_updated_at": event.updated_at,
+        "kind": event.kind,
+        "planned_date": event.planned_date,
+        "actual_date": event.actual_date,
+        "note": event.note,
+        "remove": False,
+        **values,
+    }
+
+
+def added_row(planting, **values):
+    return {
+        "event": None,
+        "planting": planting,
+        "expected_updated_at": None,
+        "kind": "",
+        "planned_date": None,
+        "actual_date": None,
+        "note": "",
+        "remove": False,
         **values,
     }
 
@@ -257,3 +306,150 @@ def test_overlapping_identical_retries_commit_one_edit(user, image_upload, with_
     assert versions == [record.updated_at, record.updated_at]
     assert record.photos.count() == int(with_photos)
     assert DiaryEditSubmission.objects.count() == 1
+
+
+def test_editing_an_event_row_writes_the_event_and_bumps_the_planting(user, event_planting):
+    entry, event = entry_with_event(user, event_planting)
+    event_planting.refresh_from_db()
+    before = event_planting.updated_at
+    update_entry(
+        **payload(
+            entry,
+            user,
+            event_rows=[
+                event_row(
+                    event,
+                    event_planting,
+                    kind="harvest_start",
+                    planned_date=date(2026, 5, 20),
+                    note="Edited event note",
+                )
+            ],
+        )
+    )
+    event.refresh_from_db()
+    assert (event.kind, event.note, event.planned_date, event.actual_date) == (
+        "harvest_start",
+        "Edited event note",
+        date(2026, 5, 20),
+        date(2026, 5, 9),
+    )
+    event_planting.refresh_from_db()
+    assert event_planting.updated_at > before
+    assert list(entry.events.values_list("event_id", flat=True)) == [event.pk]
+    assert PlantingEvent.objects.count() == 1
+
+
+def test_an_added_event_row_creates_an_event_and_its_planting_link(
+    user, event_planting, planting_catalog
+):
+    entry, event = entry_with_event(user, event_planting)
+    added = create_planting(
+        actor=user, crop=planting_catalog[0], start_year=2026, label="Synthetic added"
+    ).record
+    update_entry(
+        **payload(
+            entry,
+            user,
+            event_rows=[
+                event_row(event, event_planting),
+                added_row(
+                    added, kind="other", actual_date=date(2026, 5, 10), note="Added event note"
+                ),
+            ],
+        )
+    )
+    created = PlantingEvent.objects.get(planting_id=added.pk)
+    assert (created.kind, created.actual_date, created.note) == (
+        "other",
+        date(2026, 5, 10),
+        "Added event note",
+    )
+    assert PlantingEvent.objects.count() == 2
+    assert set(entry.events.values_list("event_id", flat=True)) == {event.pk, created.pk}
+    assert list(entry.links.values_list("planting_id", flat=True)) == [added.pk]
+
+
+def test_a_removed_event_row_deletes_the_event_and_its_entry_row(user, event_planting):
+    entry, event = entry_with_event(user, event_planting)
+    event_planting.refresh_from_db()
+    before = event_planting.updated_at
+    update_entry(**payload(entry, user, event_rows=[event_row(event, event_planting, remove=True)]))
+    assert not PlantingEvent.objects.filter(pk=event.pk).exists()
+    assert not entry.events.exists()
+    event_planting.refresh_from_db()
+    assert event_planting.updated_at > before
+
+
+def test_a_removed_event_row_with_a_stale_version_rolls_the_edit_back(user, event_planting):
+    entry, event = entry_with_event(user, event_planting)
+    update_entry(
+        **payload(entry, user, event_rows=[event_row(event, event_planting, kind="harvest_start")])
+    )
+    entry.refresh_from_db()
+    before = (entry.body, entry.updated_at)
+    links = list(entry.links.values_list("planting_id", flat=True))
+    with pytest.raises(RegisterConflict):
+        update_entry(
+            **payload(
+                entry,
+                user,
+                body="Note the removal must not save",
+                event_rows=[event_row(event, event_planting, remove=True)],
+            )
+        )
+    assert PlantingEvent.objects.filter(pk=event.pk).exists()
+    entry.refresh_from_db()
+    assert (entry.body, entry.updated_at) == before
+    assert list(entry.events.values_list("event_id", flat=True)) == [event.pk]
+    assert list(entry.links.values_list("planting_id", flat=True)) == links
+    assert DiaryEditSubmission.objects.count() == 1
+
+
+def test_a_retried_event_row_edit_replays_without_writing_twice(
+    user, event_planting, planting_catalog
+):
+    entry, event = entry_with_event(user, event_planting)
+    added = create_planting(
+        actor=user, crop=planting_catalog[0], start_year=2026, label="Synthetic retry"
+    ).record
+    values = payload(
+        entry,
+        user,
+        event_rows=[
+            event_row(event, event_planting, remove=True),
+            added_row(
+                added, kind="transplant", actual_date=date(2026, 5, 11), note="Retry event note"
+            ),
+        ],
+    )
+    first = update_entry(**values)
+    retry = update_entry(**values)
+    assert retry.pk == first.pk and retry.updated_at == first.updated_at
+    assert list(PlantingEvent.objects.values_list("planting_id", flat=True)) == [added.pk]
+    assert list(entry.events.values_list("planting_id", flat=True)) == [added.pk]
+    assert DiaryEditSubmission.objects.count() == 1
+
+
+def test_the_same_event_row_key_with_different_rows_conflicts(user, event_planting):
+    entry, event = entry_with_event(user, event_planting)
+    values = payload(
+        entry, user, event_rows=[event_row(event, event_planting, kind="harvest_start")]
+    )
+    update_entry(**values)
+    with pytest.raises(EntryConflict):
+        update_entry(
+            **{**values, "event_rows": [event_row(event, event_planting, kind="harvest_end")]}
+        )
+    event.refresh_from_db()
+    assert event.kind == "harvest_start"
+    assert DiaryEditSubmission.objects.count() == 1
+
+
+def test_an_edit_without_event_rows_leaves_the_recorded_events(user, event_planting):
+    entry, event = entry_with_event(user, event_planting)
+    updated = update_entry(**payload(entry, user))
+    event.refresh_from_db()
+    assert (event.kind, event.note) == ("sowing", "Synthetic event note")
+    assert list(updated.events.values_list("event_id", flat=True)) == [event.pk]
+    assert PlantingEvent.objects.count() == 1

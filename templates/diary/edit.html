@@ -53,6 +53,27 @@
     {% include 'components/photo_picker.html' with field=form.photos existing_photos=entry.photos.count quick=True chooser_id='entry-photo-chooser' %}
     {% include 'diary/_tag_picker.html' %}
 
+    <fieldset class="entry-events" id="id_event_rows">
+      <legend>{% translate 'Planting events' %}</legend>
+      {{ form.event_formset.management_form }}
+      <p class="field-help">{% translate 'One row records one planting event. A recorded row keeps its planting and can change its type, dates and note. Tick removal to delete the event from the planting history; an empty row adds a new event.' %}</p>
+      <div id="id_event_rows_errors" class="field-errors" data-form-field-errors="event_rows">{{ form.event_formset.non_form_errors }}</div>
+      {% for row in form.event_formset %}
+      <div class="event-row" data-event-row>
+        {% for field in row.hidden_fields %}{{ field }}{% endfor %}
+        {% include 'components/field.html' with field=row.planting %}
+        {% include 'components/field.html' with field=row.kind %}
+        {% include 'components/field.html' with field=row.planned_date %}
+        {% include 'components/field.html' with field=row.actual_date %}
+        {% include 'components/field.html' with field=row.note %}
+        <div class="field checkbox-field">
+          <label for="{{ row.remove.id_for_label }}">{{ row.remove }} {{ row.remove.label }}</label>
+          <div id="{{ row.remove.auto_id }}_errors" class="field-errors" data-form-field-errors="{{ row.remove.html_name }}">{{ row.remove.errors }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </fieldset>
+
     <p data-register-status role="status" aria-live="polite"></p>
     <progress data-register-progress max="100" value="0" hidden aria-label="{% translate 'Upload progress' %}"></progress>
     <div class="form-actions capture-actions">

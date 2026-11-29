@@ -37,9 +37,9 @@ to reload the page, and save unfinished forms first.
 
 ## Saving, errors and retries
 
-Every form is a single save: a diary observation with its photos and planting action, or a
-register record with its photo. When something fails, the form stays open with what you
-entered.
+Every form is a single save: a diary observation with its photos, planting action and
+recorded events, or a register record with its photo. When something fails, the form stays
+open with what you entered.
 
 - **A save either happened or it did not.** If a save seems to have failed or the
   connection dropped, retry the same content without changing it. Photos are not added
@@ -49,6 +49,7 @@ entered.
   them. Correct the fields and save again.
 - **Someone changed the record while you had it open.** The save is rejected instead of
   overwriting the other change; reload to see the saved values and reapply your editing.
+  The same applies to an event an observation's form edits or removes.
 - **Repeated submissions** are ignored while a save is running.
 - **Without JavaScript** every form still works. After a failed photo upload, select the
   photos again before retrying.
@@ -65,6 +66,10 @@ asks you to review it.
 - **Selected photos are never stored.** After recovery, select them again, or use **Save
   without missing photos** to acknowledge the omission. That button does not submit; save
   afterwards.
+- **A record changed elsewhere keeps its saved values.** When another page changed one of
+  the records the form lists, such as a planting event on an observation, the restored form
+  shows the saved version of that record, so an old draft never overwrites a newer change. A
+  submission whose response was lost is repeated exactly as it was sent.
 - **Discard unsaved writing** removes the draft and resets the form to its saved values.
   Cancel and ordinary navigation keep the draft.
 - The browser's leave warning appears only while there are changes or uploads; browsers may

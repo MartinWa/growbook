@@ -221,6 +221,25 @@ class TaggedForm(forms.Form):
         return groups
 
 
+def _planting_option_label(paths):
+    """One readable line per planting, shared by both capture action selectors."""
+
+    def label(planting):
+        return " · ".join(
+            [
+                planting.crop.name,
+                planting.variety.name if planting.variety_id else str(_("Unknown variety")),
+                paths.get(planting.area_id, str(_("Unassigned area"))),
+                str(planting.start_year),
+                planting.cycle.get_status_display(),
+                planting.label or str(planting.pk),
+                str(planting.cycle_id)[:8],
+            ]
+        )
+
+    return label
+
+
 class CaptureForm(TaggedForm):
     # Event metadata the diary capture does not set; writers keep their own defaults.
     event_form_only_fields = (
@@ -247,6 +266,13 @@ class CaptureForm(TaggedForm):
         label=_("Existing planting"),
         required=False,
         queryset=Planting.objects.select_related("crop", "variety", "area", "cycle"),
+    )
+    action_plantings = forms.ModelMultipleChoiceField(
+        label=_("Existing plantings"),
+        required=False,
+        queryset=Planting.objects.select_related("crop", "variety", "area", "cycle"),
+        widget=forms.CheckboxSelectMultiple,
+        help_text=_("The same event is recorded once for every selected planting."),
     )
     submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     date = forms.DateField(
@@ -310,17 +336,9 @@ class CaptureForm(TaggedForm):
         super().__init__(*args, **kwargs)
         self.setup_tags()
         paths = area_paths(list(GrowingArea.objects.all()))
-        self.fields["action_planting"].label_from_instance = lambda obj: " · ".join(
-            [
-                obj.crop.name,
-                obj.variety.name if obj.variety_id else str(_("Unknown variety")),
-                paths.get(obj.area_id, str(_("Unassigned area"))),
-                str(obj.start_year),
-                obj.cycle.get_status_display(),
-                obj.label or str(obj.pk),
-                str(obj.cycle_id)[:8],
-            ]
-        )
+        planting_label = _planting_option_label(paths)
+        self.fields["action_planting"].label_from_instance = planting_label
+        self.fields["action_plantings"].label_from_instance = planting_label
         self.fields["action_planting"].preserve_selection(self["action_planting"].value())
         data = self.data.copy() if self.is_bound else None
         raw_date = self["date"].value()
@@ -438,8 +456,10 @@ class CaptureForm(TaggedForm):
             if not selected_form.is_valid():
                 self.add_error(None, _("Check the planting action fields."))
             else:
-                if action != "new" and not cleaned.get("action_planting"):
+                if action == "cycle" and not cleaned.get("action_planting"):
                     self.add_error("action_planting", _("Choose a valid record."))
+                elif action == "event" and not self.selected_plantings(cleaned):
+                    self.add_error("action_plantings", _("Choose at least one planting."))
                 elif action == "new" and not self.first_event_form.is_valid():
                     self.add_error(None, _("Check the planting action fields."))
                 elif action == "new":
@@ -458,7 +478,8 @@ class CaptureForm(TaggedForm):
                     cleaned["action"] = NewPlantingAction(**values, **event_values)
                 elif action == "event":
                     cleaned["action"] = PlantingEventAction(
-                        planting=cleaned["action_planting"], **selected_form.cleaned_data
+                        plantings=tuple(self.selected_plantings(cleaned)),
+                        **selected_form.cleaned_data,
                     )
                 else:
                     evaluation_values = selected_form.evaluation_values()
@@ -473,6 +494,14 @@ class CaptureForm(TaggedForm):
         if not cleaned.get("body") and not cleaned.get("camera") and not cleaned.get("library"):
             raise forms.ValidationError(_("Write a note or add at least one photo."))
         return cleaned
+
+    def selected_plantings(self, cleaned):
+        """The planting ids an event action records, including a page rendered before it."""
+        chosen = [planting.pk for planting in cleaned.get("action_plantings") or ()]
+        if not chosen and cleaned.get("action_planting"):
+            # A page loaded before one save could record several plantings submits this field.
+            chosen = [cleaned["action_planting"]]
+        return chosen
 
     def action_error(self, error):
         from core.forms import form_error
@@ -512,6 +541,92 @@ class CaptureForm(TaggedForm):
 
 def _eligible(model, current_ids):
     return model.objects.filter(Q(is_archived=False) | Q(pk__in=current_ids))
+
+
+def _event_id(value):
+    """The event a row names, read from its initial data or from a submission."""
+    try:
+        return int(value) if value not in (None, "") else None
+    except TypeError, ValueError:
+        return None
+
+
+class EntryEventForm(forms.Form):
+    """One event row of an observation: kept and changed, removed, or newly added."""
+
+    event = forms.IntegerField(required=False, widget=forms.HiddenInput)
+    planting = RecordIDChoiceField(
+        label=_("Planting"),
+        required=False,
+        queryset=Planting.objects.select_related("crop", "variety", "area"),
+    )
+    expected_updated_at = VersionField(required=False)
+    kind = forms.ChoiceField(
+        label=_("Event type"),
+        choices=[("", "---------"), *PlantingEvent.Kind.choices],
+        required=False,
+    )
+    planned_date = forms.DateField(
+        label=_("Planned date"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+    )
+    actual_date = forms.DateField(
+        label=_("Actual date"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+    )
+    note = forms.CharField(
+        label=_("Note"), required=False, widget=forms.Textarea(attrs={"rows": 2})
+    )
+    remove = forms.BooleanField(label=_("Remove this event"), required=False)
+
+    def __init__(self, *args, plantings=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields["planting"]
+        field.label_from_instance = self._planting_label
+        # A recorded event keeps the planting its own event names, whatever position the row
+        # holds in a repeated submission; only an added row chooses one.
+        posted = self.data.get(self.add_prefix("event")) if self.is_bound else None
+        # A submission names its own rows; the initial data only describes the rows to render.
+        named = _event_id(posted) if self.is_bound else _event_id(self.initial.get("event"))
+        self.recorded_planting = (plantings or {}).get(named)
+        if self.recorded_planting is not None:
+            field.queryset = Planting.objects.filter(pk=self.recorded_planting)
+            self.initial["planting"] = self.recorded_planting
+            field.disabled = True
+        describe_fields(self)
+
+    @staticmethod
+    def _planting_label(planting):
+        parts = [planting.crop.name]
+        if planting.variety_id:
+            parts.append(planting.variety.name)
+        if planting.area_id:
+            parts.append(planting.area.name)
+        parts.append(str(planting.start_year))
+        parts.append(planting.label or _("Planting %(number)s") % {"number": planting.pk})
+        return " · ".join(parts)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("remove"):
+            return data
+        if not data.get("kind") and not any(
+            data.get(field) for field in ("planting", "planned_date", "actual_date", "note")
+        ):
+            # An untouched extra row records nothing.
+            return data
+        if not data.get("kind"):
+            self.add_error("kind", _("Choose an event type."))
+        if not data.get("planned_date") and not data.get("actual_date"):
+            self.add_error("actual_date", _("Set a planned date, an actual date, or both."))
+        if not data.get("event") and not data.get("planting"):
+            self.add_error("planting", _("Choose a planting for the new event."))
+        return data
+
+
+EntryEventFormSet = forms.formset_factory(EntryEventForm, extra=1)
 
 
 class EntryEditForm(TaggedForm):
@@ -570,11 +685,58 @@ class EntryEditForm(TaggedForm):
                 for name, (_model, kind, _label) in TAG_FIELDS.items()
             }
         )
+        recorded = list(entry.events.select_related("event"))
+        self.event_formset = EntryEventFormSet(
+            self.data if self.is_bound else None,
+            initial=[
+                {
+                    "event": link.event_id,
+                    "planting": link.planting_id,
+                    "expected_updated_at": link.event.updated_at,
+                    "kind": link.event.kind,
+                    "planned_date": link.event.planned_date,
+                    "actual_date": link.event.actual_date,
+                    "note": link.event.note,
+                }
+                for link in recorded
+            ],
+            prefix="event-row",
+            # Each row reads its planting from the event it posts, so a row that moved in
+            # the submission still renders and replays with the same values.
+            form_kwargs={"plantings": {link.event_id: link.planting_id for link in recorded}},
+        )
+
+    @property
+    def manages_event_rows(self):
+        """Whether this submission carries the event rows the edit form renders."""
+        return f"{self.event_formset.prefix}-TOTAL_FORMS" in self.data
+
+    @property
+    def selected_event_rows(self):
+        """The submitted rows in form order, or None when this caller does not edit events."""
+        if not self.manages_event_rows:
+            return None
+        return [
+            {
+                "event": form.cleaned_data.get("event"),
+                "planting": form.cleaned_data.get("planting"),
+                "expected_updated_at": form.cleaned_data.get("expected_updated_at"),
+                "kind": form.cleaned_data.get("kind") or "",
+                "planned_date": form.cleaned_data.get("planned_date"),
+                "actual_date": form.cleaned_data.get("actual_date"),
+                "note": form.cleaned_data.get("note") or "",
+                "remove": bool(form.cleaned_data.get("remove")),
+            }
+            for form in self.event_formset.forms
+            if hasattr(form, "cleaned_data")
+        ]
 
     def clean(self):
         data = super().clean()
         # Current photo counts and links are validated by the writer after receipt lookup.
         data["body"] = (data.get("body") or "").strip()
+        if self.manages_event_rows and not self.event_formset.is_valid():
+            self.add_error(None, _("Check the event rows."))
         return data
 
 

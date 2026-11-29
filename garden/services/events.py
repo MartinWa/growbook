@@ -178,12 +178,17 @@ def edit_planting_event(
     )
 
 
+def delete_event_within_transaction(pk, expected_updated_at):
+    """Delete within the caller's serialized transaction; no receipt."""
+    event = _current(PlantingEvent, _identifier(pk, "id"), expected_updated_at)
+    owner = _current(Planting, event.planting_id)
+    event.delete()
+    owner.save(update_fields=["updated_at"])
+
+
 def delete_planting_event(*, actor, pk, expected_updated_at):
     _outside_transaction(actor)
     receipts.version_token(expected_updated_at)
     with transaction.atomic(), validated_write():
         _active_actor(actor)
-        event = _current(PlantingEvent, _identifier(pk, "id"), expected_updated_at)
-        owner = _current(Planting, event.planting_id)
-        event.delete()
-        owner.save(update_fields=["updated_at"])
+        delete_event_within_transaction(pk, expected_updated_at)

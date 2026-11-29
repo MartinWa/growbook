@@ -19,9 +19,16 @@ from core.photo_storage import (
 )
 from core.writes import validated_write
 from garden.models import Crop, GrowingArea, Planting, Variety
+from garden.services.events import delete_event_within_transaction, write_event
 
 from .actions import action_payload, execute_action, normalize_action
-from .models import DiaryEditSubmission, DiaryEntry, DiaryLink, DiarySubmission
+from .models import (
+    DiaryEditSubmission,
+    DiaryEntry,
+    DiaryEntryEvent,
+    DiaryLink,
+    DiarySubmission,
+)
 from .permissions import can_edit_entry
 from .search import entry_search_text
 
@@ -116,25 +123,25 @@ def _write_entry(
         if result:
             return result
         resolved_links = _resolve_links(links)
-        event = None
+        events = ()
         if action is not None:
             action_result = execute_action(action, planting_rows)
-            planting = action_result.planting
-            event = action_result.event
-            resolved_links[("planting", planting.pk)] = planting
+            events = action_result.events
+            for planting in action_result.plantings:
+                resolved_links[("planting", planting.pk)] = planting
         entry = DiaryEntry(
             date=date,
             title=title,
             body=body,
             search_text=entry_search_text(title, body),
             show_in_calendar=show_in_calendar,
-            event=event,
             author=author,
             submission_key=key,
         )
         entry.full_clean()
         entry.save()
         _save_links(entry, resolved_links)
+        _save_entry_events(entry, events)
         for position, values in enumerate(rows):
             image = Photo(entry=entry, **values, position=position)
             image.full_clean()
@@ -332,6 +339,14 @@ def _save_links(entry, links):
         link.save()
 
 
+def _save_entry_events(entry, events):
+    """One row per recorded event, naming the planting the event already belongs to."""
+    for event in events:
+        link = DiaryEntryEvent(entry=entry, event=event, planting_id=event.planting_id)
+        link.full_clean()
+        link.save()
+
+
 def _normalize_photo_ids(photo_ids):
     normalized = set()
     for value in photo_ids:
@@ -360,6 +375,7 @@ def _edit_fingerprint(
     *,
     title="",
     show_in_calendar=False,
+    events=None,
 ):
     payload = {
         "version": 1,
@@ -373,6 +389,9 @@ def _edit_fingerprint(
     }
     if title:
         payload["title"] = title
+    # Entries edited before event rows were editable preserve their stored receipts.
+    if events:
+        payload["events"] = events
     # Hidden entries preserve edit receipts issued before calendar visibility existed.
     if show_in_calendar:
         payload["show_in_calendar"] = True
@@ -399,6 +418,131 @@ def _check_edit_receipt(key, actor, fingerprint):
     return entry
 
 
+def _normalize_event_rows(rows):
+    """Validate submitted rows before the receipt lookup; a row left out is only unlinked."""
+    normalized = []
+    seen = set()
+    for row in rows:
+        event_id = row.get("event")
+        if event_id is not None:
+            event_id = _positive_id(event_id, _("Choose a valid event."))
+            if event_id in seen:
+                raise ValidationError(_("An event can only be listed once."))
+            seen.add(event_id)
+        planting = row.get("planting")
+        planting_id = (
+            None
+            if planting is None
+            else _positive_id(getattr(planting, "pk", planting), _("Choose a valid planting."))
+        )
+        kind, note = row.get("kind") or "", row.get("note") or ""
+        if not isinstance(kind, str) or not isinstance(note, str):
+            raise ValidationError(_("Enter text, or leave this field blank."))
+        planned_date, actual_date = row.get("planned_date"), row.get("actual_date")
+        for field, value in (("planned_date", planned_date), ("actual_date", actual_date)):
+            if value is not None and type(value) is not Date:
+                raise ValidationError({field: _("Enter a valid date.")})
+        remove = bool(row.get("remove"))
+        recorded = (planting_id, kind, planned_date, actual_date, note.strip())
+        if event_id is None and (remove or not any(recorded)):
+            # An untouched extra row records nothing, and a new row cannot be removed.
+            continue
+        errors = {}
+        if not remove:
+            if planting_id is None and event_id is None:
+                errors["planting"] = _("Choose a planting for the new event.")
+            if not kind:
+                errors["kind"] = _("Choose an event type.")
+            if planned_date is None and actual_date is None:
+                errors["actual_date"] = _("Set a planned date, an actual date, or both.")
+        if errors:
+            raise ValidationError(errors)
+        normalized.append(
+            {
+                "event": event_id,
+                "planting_id": planting_id,
+                "expected_updated_at": receipts.version_token(row.get("expected_updated_at"))
+                if event_id is not None
+                else None,
+                "kind": kind,
+                "planned_date": planned_date,
+                "actual_date": actual_date,
+                "note": note.strip(),
+                "remove": remove,
+            }
+        )
+    return normalized
+
+
+def _event_rows_payload(rows):
+    """What a retried edit must repeat, in form order, to be the same edit."""
+    return [
+        {
+            "event": row["event"],
+            # A recorded row is named by its event, and the form cannot re-post its
+            # disabled planting, so only a new row contributes the planting.
+            "planting": row["planting_id"] if row["event"] is None else None,
+            "kind": row["kind"],
+            "planned_date": row["planned_date"].isoformat() if row["planned_date"] else None,
+            "actual_date": row["actual_date"].isoformat() if row["actual_date"] else None,
+            "note": row["note"],
+            "remove": row["remove"],
+        }
+        for row in rows
+    ]
+
+
+def _resolve_event_rows(entry, rows):
+    """Pair each row with an event this entry holds; a new row names its own planting."""
+    held = {link.event_id: link for link in entry.events.select_related("planting")}
+    resolved = []
+    for row in rows:
+        if row["event"] is None:
+            try:
+                planting = Planting.objects.get(pk=row["planting_id"])
+            except Planting.DoesNotExist as exc:
+                raise ValidationError({"planting": _("Choose a valid record.")}) from exc
+        else:
+            link = held.get(row["event"])
+            if link is None:
+                raise ValidationError(
+                    _(
+                        "A selected event no longer belongs to this observation. "
+                        "Reload it before saving."
+                    )
+                )
+            planting = link.planting
+        resolved.append({**row, "planting": planting})
+    return resolved
+
+
+def _write_event_rows(entry, rows, resolved_links):
+    """Delete the removed events, drop the other rows and write the kept ones.
+
+    Everything happens in the caller's entry transaction, so a removal that another
+    writer made stale rolls the edit back instead of leaving the entry saved without it.
+    """
+    for row in rows:
+        if row["remove"]:
+            delete_event_within_transaction(row["event"], row["expected_updated_at"])
+    kept = [row for row in rows if not row["remove"]]
+    entry.events.exclude(event_id__in=[row["event"] for row in kept if row["event"]]).delete()
+    for row in kept:
+        values = {
+            "planting_id": row["planting"].pk,
+            "kind": row["kind"],
+            "planned_date": row["planned_date"],
+            "actual_date": row["actual_date"],
+            "note": row["note"],
+        }
+        if row["event"] is not None:
+            write_event(values, row["event"], row["expected_updated_at"])
+            continue
+        event = write_event(values)
+        _save_entry_events(entry, (event,))
+        resolved_links[("planting", row["planting"].pk)] = row["planting"]
+
+
 def _write_entry_edit(
     *,
     actor,
@@ -410,11 +554,13 @@ def _write_entry_edit(
     links,
     remove_photo_ids,
     rows,
+    event_rows,
     expected_updated_at,
     folders,
     key,
     fingerprint,
 ):
+    """Write the entry, its links and its event rows in one transaction."""
     with transaction.atomic(), validated_write():
         entry = _entry_for_editor(actor, pk)
         _fresh_editor(actor, entry)
@@ -430,6 +576,7 @@ def _write_entry_edit(
             )
         previous_links = {_link_key(link) for link in entry.links.all()}
         resolved_links = _resolve_links(links, previous_links)
+        resolved_events = None if event_rows is None else _resolve_event_rows(entry, event_rows)
 
         photos = list(entry.photos.all())
         photo_ids = {photo.pk for photo in photos}
@@ -447,6 +594,8 @@ def _write_entry_edit(
             )
 
         entry.links.all().delete()
+        if resolved_events is not None:
+            _write_event_rows(entry, resolved_events, resolved_links)
         _save_links(entry, resolved_links)
 
         removed = [photo for photo in photos if photo.pk in remove_photo_ids]
@@ -488,8 +637,14 @@ def update_entry(
     expected_updated_at,
     submission_key=None,
     show_in_calendar=False,
+    event_rows=None,
 ):
-    """Edit atomically; an identical key/payload/version retry returns the current entry."""
+    """Edit atomically; an identical key/payload/version retry returns the current entry.
+
+    ``event_rows`` is the submitted set of event rows: the entry keeps exactly those, and
+    a row marked for removal also deletes its event in the same transaction. A caller that
+    does not edit events passes nothing and leaves them untouched.
+    """
     _outside_transaction(actor)
     pk = _positive_id(pk)
     if not isinstance(date, Date):
@@ -502,6 +657,8 @@ def update_entry(
     key = receipts.submission_key(submission_key)
     links = _normalize_links(links)
     remove_photo_ids = _normalize_photo_ids(remove_photo_ids)
+    event_rows = None if event_rows is None else _normalize_event_rows(event_rows)
+    events = None if event_rows is None else _event_rows_payload(event_rows)
     uploads = list(uploads)
     if len(uploads) > settings.PHOTO_MAX_COUNT:
         raise ValidationError(
@@ -524,6 +681,7 @@ def update_entry(
                         staged,
                         title=title,
                         show_in_calendar=show_in_calendar,
+                        events=events,
                     )
                     with transaction.atomic():
                         entry = _entry_for_editor(actor, pk)
@@ -542,6 +700,7 @@ def update_entry(
                             links=links,
                             remove_photo_ids=remove_photo_ids,
                             rows=rows,
+                            event_rows=event_rows,
                             expected_updated_at=expected_updated_at,
                             folders=folders,
                             key=key,
@@ -558,6 +717,7 @@ def update_entry(
                     (),
                     title=title,
                     show_in_calendar=show_in_calendar,
+                    events=events,
                 )
                 entry = _write_entry_edit(
                     actor=actor,
@@ -569,6 +729,7 @@ def update_entry(
                     links=links,
                     remove_photo_ids=remove_photo_ids,
                     rows=[],
+                    event_rows=event_rows,
                     expected_updated_at=expected_updated_at,
                     folders=folders,
                     key=key,

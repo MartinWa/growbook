@@ -75,18 +75,36 @@ Observation pages show compact previews; select one to open the larger image.
   that starts the planting in the same save: choose its type, dates and note, or leave it
   as **No first event**. The observation date is the default actual date, and the
   observation is linked to the event it records.
-- **Add an event** accepts a planting in any status and year. The picker shows crop,
-  variety, area, year, status and batch. The actual date defaults to the observation's
+- **Add an event** records one event for each selected planting, so one save can cover
+  several plantings at once. Select the plantings; the picker shows crop, variety, area,
+  year, status and batch, and any planting in any status and year is accepted. One event
+  type, one note and the planned and actual dates apply to every selected planting, and
+  the same note is stored in each event. The actual date defaults to the observation's
   date; planned and actual dates stay independent, and repeated event types are allowed.
 - **Change cycle status** loads the planting's recorded dates, categories and evaluations
   and offers **Start**, **Complete**, **Reopen** and **Return to Planned**, with
   corrections between any two statuses.
 
-The affected planting is linked automatically. One save commits the observation, the
-action, links, evaluations and photos together, and the action runs once even if it is
-retried. Editing, unlinking or deleting the observation later does not repeat or undo it.
+The plantings an action touches are linked automatically. One save commits the observation,
+the action, links, evaluations and photos together, and the action runs once even if it is
+retried. Editing or deleting the observation later never repeats the action.
 Without JavaScript, choose an existing planting and use **Load planting details** before
 editing cycle fields.
+
+## Recorded events
+
+An observation keeps the planting events it recorded. They appear on the observation page
+with the kind, date and note of each, and each links to its planting, where it is also in
+the planting's history.
+
+The edit form lists one row per recorded event. A recorded row keeps its planting and can
+change its event type, dates and note, or be ticked for removal, which deletes that event
+from the planting history in the same save. A blank row adds an event for another planting.
+Every row is saved with the observation, so an event that was changed or removed elsewhere
+in the meantime is refused and reported instead of being overwritten or deleted twice.
+
+Deleting the observation keeps the events it recorded: they stay in the planting history
+and only their link to the removed observation goes.
 
 ## Editing and deleting
 
@@ -94,11 +112,12 @@ Open an observation to read it. The author may edit or delete it; an active admi
 may edit or delete any entry; every other active account can read it. **Edit** appears only
 on entries you may change.
 
-- Editing changes the date, title, note, links, photos and **Show in calendar**. A stale
-  form is rejected instead of overwriting a newer change. Clearing the tick removes the
-  observation's own calendar item; an event it created keeps its place.
+- Editing changes the date, title, note, links, photos, recorded events and **Show in
+  calendar**. A stale form is rejected instead of overwriting a newer change. Clearing the
+  tick removes the observation's own calendar item; an event it created keeps its place.
 - Deleting requires confirmation and permanently removes the title, note, links and photos,
-  including private originals. Linked registers and plantings, and their photos, remain.
+  including private originals. Linked registers and plantings, and their photos, remain, and
+  the events the observation recorded stay in the planting history.
 - Photo captions and order are maintained as described in
   [Photos](getting-started.md#photos); editors also delete a photo from the observation
   page with confirmation. A photo-only observation must keep one photo; add a note

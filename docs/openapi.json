@@ -4758,6 +4758,12 @@
               "null"
             ]
           },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
           "links": {
             "type": "array",
             "items": {
@@ -4803,6 +4809,7 @@
           "body",
           "show_in_calendar",
           "event",
+          "events",
           "links",
           "created_at",
           "updated_at",

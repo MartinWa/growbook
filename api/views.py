@@ -800,7 +800,9 @@ class EventList(ListView):
     )
 
     def get_queryset(self):
-        records = PlantingEvent.objects.select_related("planting", "diary_entry")
+        records = PlantingEvent.objects.select_related("planting").prefetch_related(
+            "diary_entry_events"
+        )
         values = self.parameters
         if "planting" in values:
             records = records.filter(planting_id=values["planting"])
@@ -819,7 +821,9 @@ class EventList(ListView):
 
 class EventDetail(DetailView):
     serializer_class = EventSerializer
-    queryset = PlantingEvent.objects.select_related("planting", "diary_entry")
+    queryset = PlantingEvent.objects.select_related("planting").prefetch_related(
+        "diary_entry_events"
+    )
     write_serializer_class = EventWriteSerializer
     write_update = staticmethod(edit_event_record)
     write_delete = staticmethod(delete_event_record)
@@ -879,7 +883,7 @@ class ObservationList(ListView):
                 links[name] = record
         entries = filter_entries(
             q=values.get("q"), year=values.get("year"), **links
-        ).prefetch_related("links")
+        ).prefetch_related("links", "events")
         if "from" in values:
             entries = entries.filter(date__gte=values["from"])
         if "to" in values:
@@ -891,7 +895,7 @@ class ObservationList(ListView):
 
 class ObservationDetail(DetailView):
     serializer_class = ObservationSerializer
-    queryset = DiaryEntry.objects.prefetch_related("links")
+    queryset = DiaryEntry.objects.prefetch_related("links", "events")
     write_serializer_class = ObservationWriteSerializer
     write_update = staticmethod(edit_observation_record)
     write_delete = staticmethod(delete_observation_record)
