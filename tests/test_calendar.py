@@ -116,19 +116,161 @@ def test_event_with_only_a_planned_date_is_planned(user, garden):
     item = month_items(2026, 5)[0]
     assert item.event == record
     with translation.override("sv"):
-        assert "Sådd" in item.title
+        # A cell names an event by its crop chain; the type lives in the meta and the panel.
+        assert item.title == "Synthetic tomato · Synthetic batch"
+        assert item.state_label == "Planerad"
         assert "Planerad" in item.meta
+        assert "Sådd" in item.meta
 
 
-def test_cell_tag_prefers_the_state_and_falls_back_to_the_entry_category(user, garden):
+def test_an_event_title_is_the_crop_chain_without_the_growing_area(user, garden):
+    crop = create_crop(actor=user, name="Synthetic basil").record
+    variety = create_variety(actor=user, crop=crop, name="Synthetic variety").record
+    planting = create_planting(
+        actor=user,
+        crop=crop,
+        variety=variety,
+        start_year=2026,
+        area=garden.child,
+        label="Synthetic batch",
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    item = month_items(2026, 5)[0]
+    assert item.title == "Synthetic basil · Synthetic variety · Synthetic batch"
+    assert garden.child.name not in item.title
+
+
+def test_a_label_that_repeats_the_crop_and_variety_is_trimmed(user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    planting = create_planting(
+        actor=user,
+        crop=garden.crop,
+        variety=variety,
+        start_year=2026,
+        label="Synthetic tomato Synthetic variety 2026",
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    assert month_items(2026, 5)[0].title == "Synthetic tomato · Synthetic variety · 2026"
+
+
+def test_a_label_that_adds_something_is_kept_whole(user, garden):
+    planting = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, label="Balcony box"
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    assert month_items(2026, 5)[0].title == "Synthetic tomato · Balcony box"
+
+
+def test_a_hyphenated_label_that_repeats_the_crop_chain_is_trimmed(user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    planting = create_planting(
+        actor=user,
+        crop=garden.crop,
+        variety=variety,
+        start_year=2026,
+        label="Synthetic tomato-Synthetic variety 2026",
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    assert month_items(2026, 5)[0].title == "Synthetic tomato · Synthetic variety · 2026"
+
+
+def test_the_label_the_service_writes_from_the_names_is_not_repeated(user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    planting = create_planting(
+        actor=user, crop=garden.crop, variety=variety, start_year=2026
+    ).record
+    # A planting left without a label is labelled "crop-variety", which the chain already says.
+    assert planting.label == "Synthetic tomato-Synthetic variety"
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    assert month_items(2026, 5)[0].title == "Synthetic tomato · Synthetic variety"
+
+
+def test_a_label_that_only_names_the_crop_is_not_repeated(user, garden):
+    planting = create_planting(actor=user, crop=garden.crop, start_year=2026).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    # A planting left without a label is labelled with its crop, which the chain opens with.
+    assert planting.label == "Synthetic tomato"
+    assert month_items(2026, 5)[0].title == "Synthetic tomato"
+
+
+def test_an_unlabelled_planting_is_named_once_in_the_panel(user, garden):
+    planting = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, area=garden.child
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    item = month_items(2026, 5)[0]
+    with translation.override("sv"):
+        assert item.title == "Synthetic tomato"
+        # The title is the crop, so the meta adds the growing area alone.
+        assert item.meta == "Planerad · Sådd · Synthetic bed"
+
+
+def test_a_task_keeps_its_linked_area_when_the_title_names_it(user, garden):
+    make_task(
+        user,
+        day=date(2026, 5, 10),
+        title=garden.child.name,
+        links=(("area", garden.child.pk),),
+    )
+    item = month_items(2026, 5)[0]
+    with translation.override("sv"):
+        # Only an event's title speaks for its planting, so a task's context stays whole.
+        assert item.meta == f"Planerad · Uppgift · {garden.child.name}"
+
+
+def test_a_paired_item_keeps_the_planting_in_its_meta(user, garden):
+    make_entry(
+        user,
+        day=date(2026, 5, 9),
+        title="Synthetic paired note",
+        show_in_calendar=True,
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
+    )
+    item = month_items(2026, 5)[0]
+    assert item.kind == "combined"
+    with translation.override("sv"):
+        # Its title is the observation's, so the planting still belongs in the meta.
+        assert item.meta == "Klart · Dagbok · Sådd · Synthetic batch · Synthetic bed"
+
+
+def test_hidden_kind_labels_name_each_item_kind(user, garden):
     make_task(user, day=date(2026, 5, 10))
-    make_event(user, garden, planned=date(2026, 5, 11), actual=date(2026, 5, 20))
+    make_event(user, garden, kind="other", planned=date(2026, 5, 11))
     make_entry(user, day=date(2026, 5, 9), show_in_calendar=True, title="Synthetic note")
+    make_entry(
+        user,
+        day=date(2026, 5, 8),
+        show_in_calendar=True,
+        title="Synthetic paired note",
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
+    )
     by_kind = {item.kind: item for item in month_items(2026, 5)}
     with translation.override("sv"):
-        assert by_kind["task"].cell_tag == "Planerad"
-        assert by_kind["event"].cell_tag == "Klart"
-        assert by_kind["entry"].cell_tag == "Dagbok"
+        assert by_kind["task"].kind_labels == ("Uppgift",)
+        assert by_kind["entry"].kind_labels == ("Dagbok",)
+        # A generic event keeps its name for assistive technology, though the cell hides it.
+        assert by_kind["event"].kind_labels == ("Annan",)
+        assert by_kind["combined"].kind_labels == ("Dagbok", "Sådd")
+        assert by_kind["task"].state_label == "Planerad"
+        assert by_kind["event"].state_label == "Planerad"
+        assert by_kind["entry"].state_label == ""
+    with translation.override("en"):
+        assert by_kind["event"].kind_labels == ("Other",)
+        assert by_kind["combined"].kind_labels == ("Diary", "Sowing")
 
 
 def test_entry_and_event_render_once_on_the_event_date(user, garden):
@@ -458,14 +600,22 @@ def test_month_query_count_is_fixed_for_a_full_month(user, garden, django_assert
     variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
     for day in (5, 12, 22):
         make_task(user, day=date(2026, 5, day), links=(("variety", variety.pk),))
+    # One event on a planting with a variety, so naming an event by its crop chain is counted.
+    varied = create_planting(
+        actor=user, crop=garden.crop, variety=variety, start_year=2026, label="Synthetic batch"
+    ).record
+    create_planting_event(actor=user, planting=varied, kind="sowing", planned_date=date(2026, 5, 6))
     # Events, entries, tasks, one link query and one event-row query for entries and one
     # link query for tasks; the linked variety and planting labels load their crop with the
-    # same query.
+    # same query, and an event's variety arrives with its planting.
     with django_assert_num_queries(6):
         items = month_items(2026, 5)
         # Rendering every label must not re-fetch a linked variety's crop.
         labels = [item.meta for item in items]
-    assert len(items) == len(labels) == 11
+        # Naming an event by its variety must not add a query per planting either.
+        titles = [item.title for item in items]
+    assert len(items) == len(labels) == len(titles) == 12
+    assert "Synthetic tomato · Synthetic variety · Synthetic batch" in titles
 
 
 def test_a_first_event_from_a_new_planting_is_one_calendar_item(user, garden):

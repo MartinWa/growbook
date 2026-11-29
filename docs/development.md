@@ -217,26 +217,30 @@ intended devices and installation.
 ## Styles
 
 The committed `static/css/app.css` is built from `assets/app.css` with the pinned Tailwind
-CSS and daisyUI versions in `package.json`. Node.js and pnpm are needed only to rebuild
-styles; the application and container use the compiled file.
+CSS and daisyUI versions in `package.json`. Styles are built on the editing host with that
+toolchain, or in CI. The development container ships neither Node.js nor pnpm and never
+builds styles; it serves the compiled `static/css/app.css` from the bind mount.
 
-Automatic source detection is disabled: `assets/app.css` names `templates/` and `static/js/`
-as its only sources, so a word in a guide, a test fixture or a Python identifier cannot add
-or remove shipped CSS. CI rebuilds the stylesheet and fails when the committed file differs.
+Automatic source detection is disabled: `assets/app.css` scans only `templates/` and
+`static/js/`, so nothing in a guide, a test fixture or a Python file can add or remove
+shipped CSS. Keep class names out of Markdown and other prose where that matters. CI
+rebuilds the stylesheet and fails when the committed file differs.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build:css
+
+# Without pnpm on the PATH, the CLI the install created builds the same file:
+./node_modules/.bin/tailwindcss -i assets/app.css -o static/css/app.css --minify
 ```
 
-`pnpm run watch:css` rebuilds while editing templates. Commit the regenerated
-`static/css/app.css` with the template or JavaScript class changes that require it. CI
-verifies the pnpm archive checksum, installs from the frozen lockfile, rebuilds the
-stylesheet and fails if the committed file differs.
+The `node_modules/` directory the install creates is ignored, so the regenerated stylesheet
+is the only file this asks you to commit.
 
-The build scans `templates/` and explicitly excludes `docs/` with `@source not`, so
-documentation prose can never add or remove shipped CSS. Other source files still take part
-in Tailwind's automatic detection; keep class names out of Markdown when that matters.
+`pnpm run watch:css` rebuilds while editing templates on the host; it is not something to
+run in the container. Commit the regenerated `static/css/app.css` with the template or
+JavaScript class changes that require it. CI verifies the pnpm archive checksum, installs
+from the frozen lockfile, rebuilds the stylesheet and fails if the committed file differs.
 
 ## Interface foundations
 

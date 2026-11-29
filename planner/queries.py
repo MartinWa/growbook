@@ -72,6 +72,20 @@ def entry_label(entry):
     return excerpt
 
 
+def _label_without_repeats(label, parts):
+    """What a planting label adds beyond the crop chain, which a cell has already said.
+
+    Real labels restate their crop and variety, and one cell stub has room for the rest only:
+    on a Tomato / Sungold F1 planting, "Tomato Sungold F1 2026" adds just "2026".
+    """
+    for part in parts:
+        head, rest = label[: len(part)], label[len(part) :]
+        if head.casefold() != part.casefold() or (rest and rest[:1] not in (" ", "-")):
+            return label
+        label = rest.lstrip(" -")
+    return label
+
+
 ITEM_SEPARATOR = "-"
 ITEM_KINDS = ("event", "entry", "task")
 CELL_LIMIT = 3
@@ -151,7 +165,36 @@ class CalendarItem:
             return task_label(self.task)
         if self.entry is not None:
             return entry_label(self.entry)
-        return str(self.event.get_kind_display())
+        # The cell names an event by its crop; the type is a hidden label and the panel's meta.
+        planting = self.event.planting
+        parts = [str(planting.crop)]
+        if planting.variety_id:
+            parts.append(planting.variety.name)
+        label = _label_without_repeats(planting.label, parts)
+        if label:
+            parts.append(label)
+        return " · ".join(parts)
+
+    @property
+    def kind_labels(self):
+        """The item's kind as text: a cell has no badge left to name it to a screen reader."""
+        if self.task is not None:
+            return (_("Task"),)
+        if self.entry is not None:
+            labels = [_("Diary")]
+            if self.event is not None:
+                labels.append(str(self.event.get_kind_display()))
+            return tuple(labels)
+        return (str(self.event.get_kind_display()),)
+
+    @property
+    def kind_icons(self):
+        """The sprite symbols a month cell shows for this item, in reading order."""
+        if self.task is not None:
+            return ("icon-list-todo",)
+        if self.entry is not None and self.event is not None:
+            return ("icon-notebook-pen", "icon-sprout")
+        return ("icon-notebook-pen",) if self.entry is not None else ("icon-sprout",)
 
     @property
     def context(self):
@@ -168,24 +211,20 @@ class CalendarItem:
 
     @property
     def meta(self):
-        """Type and state as text, never colour alone."""
-        type_label = ""
-        context = self.context
-        if self.task is not None:
-            type_label = _("Task")
-        elif self.entry is not None:
-            type_label = _("Diary")
-            if self.event is not None:
-                context = f"{self.event.get_kind_display()} · {context}"
-        parts = [self.state_label, type_label, context]
-        return " · ".join(part for part in parts if part)
+        """State, kind and context as text, never colour alone.
 
-    @property
-    def cell_tag(self):
-        """The short badge in a month cell: the state first, then the entry category."""
-        if self.state_label:
-            return self.state_label
-        return _("Diary") if self.entry is not None else ""
+        A context part an event's title already names is left out, so an unlabelled planting
+        is not named twice in the panel. Only an event's title speaks for its planting; a
+        task's or a pair's is about something else, so their context is kept whole.
+        """
+        context = self.context
+        if self.event is not None and self.entry is None:
+            named = {part.casefold() for part in self.title.split(" · ") if part}
+            context = " · ".join(
+                part for part in context.split(" · ") if part and part.casefold() not in named
+            )
+        parts = [self.state_label, *self.kind_labels, context]
+        return " · ".join(part for part in parts if part)
 
     @property
     def entry_url(self):

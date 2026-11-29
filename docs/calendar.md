@@ -8,20 +8,21 @@ behavior — saving, retries, navigation between pages — is in
 
 ## What appears
 
-- **Planting events** appear automatically. An event with only a planned date shows as
-  planned on that date; once it has an actual date it moves there and shows as done. An
-  event whose actual date is in another month is not repeated in this one.
+- **Planting events** appear automatically. An event with only a planned date sits on that
+  date as planned; once it has an actual date it moves there and counts as done. An event
+  whose actual date is in another month is not repeated in this one.
 - **Diary observations** appear only when **Show in calendar** was ticked while writing or
   editing them. The tick is optional: an observation does not need to appear just because
   it has a date.
 - **Planned tasks** are the calendar's own small notes for work ahead. A task with no
-  completion date sits on its planned date and shows as planned. **Mark done** records the
-  day it was done and moves it there; **Reopen task** puts it back on the planned date. A
-  task may link one growing area, crop, variety or planting, and the link is what the area,
-  crop, variety and planting filters match.
+  completion date sits on its planned date. **Mark done** records the day it was done and
+  moves it there; **Reopen task** puts it back on the planned date. A task may link one
+  growing area, crop, variety or planting, and the link is what the area, crop, variety and
+  planting filters match.
 - **One item for the first recorded event.** When an observation records planting events,
-  the calendar pairs it with the first of them and shows a single item that opens both. The
-  item sits on that event's date, so it follows the event when the two dates differ; the
+  the calendar pairs it with the first of them and shows a single item that opens both, with
+  the two icons side by side on one row and the observation's title as its text. The item
+  sits on that event's date, so it follows the event when the two dates differ; the
   observation is placed on its own date only when the event falls outside the shown month.
   Any further events the same observation recorded appear as the events they are, each on
   its own date, and no other observation is ever paired with them. Clearing **Show in
@@ -35,6 +36,12 @@ behavior — saving, retries, navigation between pages — is in
   paired with a second.
 - **Photo-only observations without a title** are labelled with their localized date, so
   they still have a name in the month.
+- **Each item is one row in its day**: an icon for its kind, then one line of text that
+  wraps on a narrow screen. A planting event reads as its crop, then the variety, then the
+  planting label, with whatever the label only restates trimmed off its front; an
+  observation and a task read as their title or first note line. A paired observation and
+  event show both icons. The grid does not spell out the state: a screen reader reads it
+  from the label's accessible name, and the panel writes it out.
 - **Today** is marked, and month and weekday names follow the interface language.
 
 ## Finding your way
