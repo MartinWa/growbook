@@ -9,7 +9,7 @@
   const member = /^(?:cycle-)?(?:evaluation|member_version)_[1-9]\d{0,18}$/;
   const planting = "crop start_year variety area lifespan end_year label generated_label quantity notes evaluation status started_on completed_on category_ids".split(" ");
   const event = "kind planned_date actual_date area note".split(" ");
-  const cycle = "status started_on completed_on category_ids".split(" ");
+  const cycle = "status started_on completed_on category_ids status_control".split(" ");
   const tags = "link_areas link_crops link_varieties link_plantings".split(" ");
   const fields = {
     capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", ...tags,
