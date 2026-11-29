@@ -107,15 +107,9 @@ def cycle_form(request, pk, action=None):
             completed_on=cycle.completed_on,
             category_ids=list(cycle.categories.values_list("pk", flat=True)),
         )
-        data = request.POST if request.method == "POST" else None
-        if data is not None and data.get("status_control"):
-            # The control clears dates for Planned here; Ongoing is resolved at save time by
-            # the service, so an overnight draft cannot submit yesterday.
-            data = request.POST.copy()
-            if data.get("status") == PlantingCycle.Status.PLANNED:
-                data["started_on"] = ""
-                data["completed_on"] = ""
-        form = CycleEditForm(data, cycle=cycle, initial=initial)
+        form = CycleEditForm(
+            request.POST if request.method == "POST" else None, cycle=cycle, initial=initial
+        )
         title = _("Edit cycle")
     context.update(
         kind="cycle-transition" if action else "cycle",
@@ -133,7 +127,9 @@ def cycle_form(request, pk, action=None):
             evaluation_values = form.evaluation_values()
             values = {**form.cleaned_data, **evaluation_values, "actor": request.user, "pk": pk}
             if not action and request.POST.get("status_control"):
-                # Ongoing is saved with today at save time, not with the render date.
+                # The form clears dates for Planned and Ongoing. Only the start date of
+                # Ongoing is left to the writer, so an overnight draft cannot submit the
+                # render date, and the retry keeps one fingerprint.
                 values["resolve_started_on"] = (
                     form.cleaned_data["status"] == PlantingCycle.Status.ONGOING
                 )
