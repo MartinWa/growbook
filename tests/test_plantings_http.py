@@ -903,6 +903,51 @@ def test_event_area_clear_replays_and_a_stored_archived_area_still_edits(client,
     assert stored.area_id == bed.pk and stored.note == "Still assigned"
 
 
+def test_status_control_replays_an_overnight_save(client, user, catalog, monkeypatch):
+    from garden.services import cycles as cycle_services
+
+    client.force_login(user)
+    cycle = catalog["planting"].cycle
+    cycle.refresh_from_db()
+    path = reverse("garden:cycle-edit", args=[cycle.pk])
+    data = {
+        "status": PlantingCycle.Status.ONGOING,
+        "status_control": "1",
+        "submission_key": str(uuid4()),
+        "expected_updated_at": cycle.updated_at.isoformat(),
+        "category_ids": [str(pk) for pk in cycle.categories.values_list("pk", flat=True)],
+    }
+    opened = date(2026, 1, 1)
+    monkeypatch.setattr(cycle_services.timezone, "localdate", lambda: opened)
+    assert client.post(path, data).status_code == 302
+    cycle.refresh_from_db()
+    assert cycle.started_on == opened
+    after_midnight = date(2026, 1, 2)
+    monkeypatch.setattr(cycle_services.timezone, "localdate", lambda: after_midnight)
+    assert client.post(path, data).status_code in (204, 302)
+    cycle.refresh_from_db()
+    assert cycle.status == PlantingCycle.Status.ONGOING and cycle.started_on == opened
+
+
+def test_event_area_refuses_an_archived_area_the_planting_still_uses(user, catalog):
+    from django.core.exceptions import ValidationError
+
+    record = catalog["planting"]
+    bed = catalog["child"]
+    archive_area(actor=user, pk=bed.pk)
+    record.refresh_from_db()
+    assert record.area_id == bed.pk
+    with pytest.raises(ValidationError):
+        create_planting_event(
+            actor=user,
+            planting=record,
+            kind="sowing",
+            actual_date=date(2027, 1, 1),
+            area=bed.pk,
+            planting_expected_updated_at=record.updated_at,
+        )
+
+
 def test_event_area_change_requires_a_fresh_planting_version(user, catalog):
     from django.core.exceptions import ValidationError
 

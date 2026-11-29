@@ -62,7 +62,7 @@
     return Object.fromEntries((files[kind] || []).map(name =>
       [name, controls(form, name).reduce((count, input) => count + (input.files?.length || 0), 0)]));
   }
-  function versionName(name) { return name === "expected_updated_at" || name === "expected_expense_updated_at" || name === "cycle-expected_updated_at" || /^(?:cycle-)?member_version_/.test(name); }
+  function versionName(name) { return name === "expected_updated_at" || name === "expected_expense_updated_at" || name === "cycle-expected_updated_at" || name === "planting_expected_updated_at" || /^(?:cycle-)?member_version_/.test(name); }
 
   function setup(form) {
     const kind = form.dataset.draftKind;

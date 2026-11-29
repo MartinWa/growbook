@@ -38,7 +38,7 @@ def write_event(values, pk=None, expected_updated_at=None, planting_expected_upd
     # the planting where it is now, and its stored area needs no new eligibility check.
     records_area = "area_id" in values and record.area_id != previous_area_id
     if records_area:
-        validate_area_assignment(record.area_id, owner.area_id)
+        validate_area_assignment(record.area_id, previous_area_id)
     moves_planting = records_area and record.area_id is not None and record.area_id != owner.area_id
     if moves_planting:
         # The planting write needs a fresh version; an unrelated edit does not, so a token
