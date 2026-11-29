@@ -303,17 +303,21 @@
     function reopenRows(draft) {
       // The submission is repeated whole: the page can render fewer rows than the draft names,
       // and a row it now renders as recorded can have been sent as a new one.
-      let count = Number(totals?.value || 0);
+      const rendered = Number(totals?.value || 0);
+      let named = 0;
       for (const name of Object.keys(draft.fields)) {
         const index = rowIndex.exec(name)?.[1];
         if (index === undefined) continue;
-        count = Math.max(count, Number(index) + 1);
+        named = Math.max(named, Number(index) + 1);
         if (!name.endsWith("-planting")) continue;
         const identity = draft.fields[name.replace(/-planting$/, "-event")] || [];
         const select = form.querySelector(`[name="${name}"]`);
         if (select?.disabled && !identity.some(String)) select.disabled = false;
       }
-      if (totals && count > Number(totals.value || 0)) totals.value = String(count);
+      // Only the rows the draft sent belong to a repeated submission: rows a later save added
+      // to the page carry their own events and would make the retry a different edit.
+      const count = draft.attempted && named ? named : Math.max(rendered, named);
+      if (totals && count !== rendered) totals.value = String(count);
     }
     function resetRows() {
       form.querySelectorAll("[data-draft-retry-row]").forEach(input => input.remove());
