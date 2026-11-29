@@ -319,7 +319,7 @@ def test_default_year_and_all_years_do_not_infer_years_from_event_dates(client, 
     assert "Unknown variety" not in response.text  # Swedish is the default locale.
     fragment = client.get(catalog["planting"].get_absolute_url(), HTTP_HX_REQUEST="true")
     assert fragment.status_code == 200 and "Synthetic event note" in fragment.text
-    assert "2025-12-20" in fragment.text and "2026-01-02" in fragment.text
+    assert "2026-01-02" in fragment.text and "2025-12-20" not in fragment.text
     assert "<!doctype" not in fragment.text and "<script" not in fragment.text
     full = client.get(catalog["planting"].get_absolute_url())
     assert "<!doctype" in full.text
@@ -839,6 +839,183 @@ def test_event_create_edit_dates_versions_retry_and_confirmed_deletion(
     )
     assert record.events.count() == 1
     assert client.get(edit_path).status_code == 404
+
+
+def test_event_area_moves_the_planting_only_when_newly_recorded(client, user, catalog):
+    client.force_login(user)
+    record = catalog["planting"]
+    bed, border = catalog["child"], catalog["other_area"]
+    create_path = reverse("garden:event-create", args=[record.pk])
+    stale = record.updated_at.isoformat()
+    created = event_payload(area=border.pk, planting_expected_updated_at=stale)
+    assert client.post(create_path, created).status_code == 302
+    record.refresh_from_db()
+    assert record.area_id == border.pk
+    event = record.events.get(note="Synthetic milestone")
+    edit_path = reverse("garden:planting-edit", args=[record.pk])
+    assert client.post(edit_path, edit_payload(catalog, record, area=bed.pk)).status_code == 302
+    record.refresh_from_db()
+    assert record.area_id == bed.pk
+    event_path = reverse("garden:event-edit", args=[record.pk, event.pk])
+    corrected = event_payload(
+        expected_updated_at=event.updated_at.isoformat(),
+        area=border.pk,
+        planting_expected_updated_at=stale,
+        note="Corrected note",
+    )
+    assert client.post(event_path, corrected).status_code == 302
+    record.refresh_from_db()
+    event.refresh_from_db()
+    assert record.area_id == bed.pk and event.area_id == border.pk
+    moved = event_payload(area=border.pk, planting_expected_updated_at=stale)
+    assert client.post(create_path, moved).status_code == 409
+
+
+def test_event_area_clear_replays_and_a_stored_archived_area_still_edits(client, user, catalog):
+    client.force_login(user)
+    record = catalog["planting"]
+    border, bed = catalog["other_area"], catalog["child"]
+    create_path = reverse("garden:event-create", args=[record.pk])
+    first = event_payload(
+        area=border.pk, planting_expected_updated_at=record.updated_at.isoformat()
+    )
+    assert client.post(create_path, first).status_code == 302
+    event = record.events.get(note="Synthetic milestone")
+    path = reverse("garden:event-edit", args=[record.pk, event.pk])
+    cleared = event_payload(expected_updated_at=event.updated_at.isoformat(), area="")
+    assert client.post(path, cleared).status_code == 302
+    event.refresh_from_db()
+    assert event.area_id is None
+    assert client.post(path, cleared).status_code in (204, 302)
+    record.refresh_from_db()
+    assert record.area_id == border.pk
+    record.refresh_from_db()
+    second = event_payload(area=bed.pk, planting_expected_updated_at=record.updated_at.isoformat())
+    assert client.post(create_path, second).status_code == 302
+    stored = record.events.get(note="Synthetic milestone", area=bed)
+    archive_area(actor=user, pk=bed.pk)
+    kept = event_payload(
+        expected_updated_at=stored.updated_at.isoformat(), area=bed.pk, note="Still assigned"
+    )
+    kept_path = reverse("garden:event-edit", args=[record.pk, stored.pk])
+    assert client.post(kept_path, kept).status_code == 302
+    stored.refresh_from_db()
+    assert stored.area_id == bed.pk and stored.note == "Still assigned"
+
+
+def test_status_control_replays_an_overnight_save(client, user, catalog, monkeypatch):
+    from garden.services import cycles as cycle_services
+
+    client.force_login(user)
+    cycle = catalog["planting"].cycle
+    cycle.refresh_from_db()
+    path = reverse("garden:cycle-edit", args=[cycle.pk])
+    data = {
+        "status": PlantingCycle.Status.ONGOING,
+        "status_control": "1",
+        "submission_key": str(uuid4()),
+        "expected_updated_at": cycle.updated_at.isoformat(),
+        "category_ids": [str(pk) for pk in cycle.categories.values_list("pk", flat=True)],
+    }
+    opened = date(2026, 1, 1)
+    monkeypatch.setattr(cycle_services.timezone, "localdate", lambda: opened)
+    assert client.post(path, data).status_code == 302
+    cycle.refresh_from_db()
+    assert cycle.started_on == opened
+    after_midnight = date(2026, 1, 2)
+    monkeypatch.setattr(cycle_services.timezone, "localdate", lambda: after_midnight)
+    assert client.post(path, data).status_code in (204, 302)
+    cycle.refresh_from_db()
+    assert cycle.status == PlantingCycle.Status.ONGOING and cycle.started_on == opened
+
+
+def test_status_control_retry_from_a_failed_save_keeps_its_marker(
+    client, user, catalog, monkeypatch
+):
+    from django.db import OperationalError
+
+    from garden.services import cycles as cycle_services
+
+    client.force_login(user)
+    cycle = catalog["planting"].cycle
+    cycle.refresh_from_db()
+    path = reverse("garden:cycle-edit", args=[cycle.pk])
+    data = {
+        "status": PlantingCycle.Status.ONGOING,
+        "status_control": "1",
+        "submission_key": str(uuid4()),
+        "expected_updated_at": cycle.updated_at.isoformat(),
+        "category_ids": [str(pk) for pk in cycle.categories.values_list("pk", flat=True)],
+    }
+    real = cycle_services.edit_cycle
+
+    def fail_once(*args, **kwargs):
+        monkeypatch.setattr(cycle_services, "edit_cycle", real)
+        raise OperationalError("Synthetic contention")
+
+    monkeypatch.setattr(cycle_services, "edit_cycle", fail_once)
+    response = client.post(path, data)
+    assert response.status_code == 503
+    assert 'name="status_control"' in response.text
+    assert client.post(path, data).status_code == 302
+    cycle.refresh_from_db()
+    assert cycle.status == PlantingCycle.Status.ONGOING and cycle.started_on is not None
+
+
+def test_event_area_refuses_an_archived_area_the_planting_still_uses(user, catalog):
+    from django.core.exceptions import ValidationError
+
+    record = catalog["planting"]
+    bed = catalog["child"]
+    archive_area(actor=user, pk=bed.pk)
+    record.refresh_from_db()
+    assert record.area_id == bed.pk
+    with pytest.raises(ValidationError):
+        create_planting_event(
+            actor=user,
+            planting=record,
+            kind="sowing",
+            actual_date=date(2027, 1, 1),
+            area=bed.pk,
+            planting_expected_updated_at=record.updated_at,
+        )
+
+
+def test_event_area_change_requires_a_fresh_planting_version(user, catalog):
+    from django.core.exceptions import ValidationError
+
+    with pytest.raises(ValidationError):
+        create_planting_event(
+            actor=user,
+            planting=catalog["planting"],
+            kind="sowing",
+            actual_date=date(2027, 1, 1),
+            area=catalog["other_area"].pk,
+        )
+
+
+def test_status_control_resolves_its_dates_when_saved(client, user, catalog):
+    client.force_login(user)
+    cycle = catalog["planting"].cycle
+    cycle.refresh_from_db()
+    path = reverse("garden:cycle-edit", args=[cycle.pk])
+    data = {
+        "status": PlantingCycle.Status.ONGOING,
+        "status_control": "1",
+        "submission_key": str(uuid4()),
+        "expected_updated_at": cycle.updated_at.isoformat(),
+        "category_ids": [str(pk) for pk in cycle.categories.values_list("pk", flat=True)],
+    }
+    assert client.post(path, data).status_code == 302
+    cycle.refresh_from_db()
+    assert cycle.status == PlantingCycle.Status.ONGOING
+    assert cycle.started_on == timezone.localdate()
+    back = {**data, "status": PlantingCycle.Status.PLANNED, "submission_key": str(uuid4())}
+    back["expected_updated_at"] = cycle.updated_at.isoformat()
+    assert client.post(path, back).status_code == 302
+    cycle.refresh_from_db()
+    assert cycle.status == PlantingCycle.Status.PLANNED
+    assert cycle.started_on is None and cycle.completed_on is None
 
 
 def test_planting_delete_is_confirmed_and_stale_safe_and_receipts_prevent_recreation(

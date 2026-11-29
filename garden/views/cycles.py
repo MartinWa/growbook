@@ -98,9 +98,7 @@ def cycle_form(request, pk, action=None):
             initial=initial,
             cycle=cycle if action == "complete" else None,
         )
-        form.fields["date"].label = (
-            _("Actual start date") if action == "start" else _("Completion date")
-        )
+        form.fields["date"].label = _("Start date") if action == "start" else _("Completion date")
         title = _("Start cycle") if action == "start" else _("Complete cycle")
     else:
         initial.update(
@@ -128,6 +126,13 @@ def cycle_form(request, pk, action=None):
         if valid_post(request, form):
             evaluation_values = form.evaluation_values()
             values = {**form.cleaned_data, **evaluation_values, "actor": request.user, "pk": pk}
+            if not action and values.pop("status_control", False):
+                # The form clears dates for Planned and Ongoing. Only the start date of
+                # Ongoing is left to the writer, so an overnight draft cannot submit the
+                # render date, and the retry keeps one fingerprint.
+                values["resolve_started_on"] = (
+                    form.cleaned_data["status"] == PlantingCycle.Status.ONGOING
+                )
             try:
                 result = (
                     services.transition_cycle(**values, action=action)

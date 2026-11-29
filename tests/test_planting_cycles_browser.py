@@ -138,7 +138,7 @@ def test_categories_batch_actions_edit_correction_and_safe_deletion(
     toggle.click()
     pane.get_by_role(
         "link",
-        name="Complete planting cycle" if language == "en" else "Avsluta odlingsomgång",
+        name="End planting cycle" if language == "en" else "Avsluta odlingsomgång",
         exact=True,
     ).click()
     page.locator("#id_date").fill("2027-09-01")

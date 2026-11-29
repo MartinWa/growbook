@@ -48,15 +48,22 @@ no placeholder records are created.
   lineage.
 - New area choices offer active areas without children. An existing parent-area assignment
   stays selectable when editing.
-- Editing a planting adds cumulative evaluation text and photos. **Complete planting cycle**
-  is the history-preserving alternative to deletion.
+- Editing a planting adds cumulative evaluation text and photos. **End planting cycle** is
+  the history-preserving alternative to deletion.
+- A planting without photos of its own shows its variety's first photo on its row and in
+  its detail gallery; planting photos always come first.
 
 ![A planting's details: shared cycle status, member data, events and observations](images/planting-detail.webp)
 
 ## Status, start and completion
 
-**Start cycle** changes Planned to Ongoing and asks for the actual start date, defaulting to
-today in the garden's timezone. **Complete cycle** changes Ongoing to Completed and asks for
+The status beside the planting title is also a control: choosing the other of **Planned**
+and **Ongoing** moves the whole cycle there, keeping its custom categories. Moving to
+Ongoing sets the start date to today when the change is saved; returning to Planned clears
+the start and completion dates. **Completed** cycles offer no control and are left through the completion form only.
+
+**Start cycle** changes Planned to Ongoing and asks for the start date, defaulting to today
+in the garden's timezone. **End planting cycle** changes Ongoing to Completed and asks for
 the completion date, offering each member's existing evaluation in a separate optional
 field. **Edit cycle** corrects shared status, dates and categories, including returning to
 Planned or reopening a completed cycle.
@@ -78,6 +85,13 @@ and other milestones. Each member of a batch has its own events.
 
 - A planned date, an actual date or both are required; they stay independent and do not
   change the growing year, the cycle status or each other.
+- The event list shows one **Date** column: the actual date when it is known and the
+  planned date otherwise. Rows are ordered by the date they show; both dates stay editable.
+- An event may record the growing area it happened in. A newly recorded area also makes it
+  the planting's current area; editing an older event keeps the planting where it is now,
+  and earlier events keep the area they recorded. An archived area, or an area with child
+  areas, is refused as a new area for an event; clearing an event's area leaves the
+  planting's current area alone.
 - Repeated event types are allowed. Events can be edited and deleted, with confirmation for
   deletion.
 - Events appear in the [calendar](calendar.md#what-appears).

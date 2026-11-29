@@ -308,7 +308,7 @@ def test_year_area_history_selects_shared_details_with_keyboard(page, live_serve
     first_toggle.focus()
     first_toggle.press("Enter")
     expect(first_details).to_contain_text("Synthetic overwintered sowing")
-    expect(first_details).to_contain_text("2025-12-20")
+    expect(first_details).to_contain_text("2026-01-02")
     expect(first_details.locator(".planting-summary")).to_contain_text("Greenhouse / Bed")
     expect(first_toggle).to_be_focused()
     second_toggle.focus()

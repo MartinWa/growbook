@@ -6,6 +6,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from core import receipts
@@ -134,6 +135,7 @@ def edit_cycle(
     submission_key=None,
     evaluations=None,
     expected_member_versions=None,
+    resolve_started_on=False,
 ):
     _outside_transaction(actor)
     receipts.version_token(expected_updated_at)
@@ -146,6 +148,10 @@ def edit_cycle(
         "completed_on": completed_on,
         "category_ids": ids,
     }
+    if resolve_started_on:
+        # The request resolves today, not the response; the fingerprint stays identical for
+        # an identical retry, including one that crosses midnight.
+        values["resolve_started_on"] = True
     evaluations, versions = normalize_evaluations(evaluations, expected_member_versions)
     values.update(evaluation_payload(evaluations, versions))
     fingerprint = _planting_fingerprint("cycle", str(pk), expected_updated_at, values)
@@ -153,6 +159,8 @@ def edit_cycle(
         _active_actor(actor)
         if retry := _receipt(key, actor, "cycle", fingerprint):
             return retry
+        if resolve_started_on and started_on is None:
+            started_on = timezone.localdate()
         cycle = write_cycle_edit(
             pk,
             expected_updated_at,

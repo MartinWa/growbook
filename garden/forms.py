@@ -222,7 +222,7 @@ class CycleFieldsForm(forms.Form):
         required=False,
     )
     started_on = forms.DateField(
-        label=_("Actual start date"),
+        label=_("Start date"),
         required=False,
         initial=timezone.localdate,
         widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
@@ -355,6 +355,8 @@ class CycleEvaluationMixin:
 class CycleEditForm(CycleEvaluationMixin, CycleFieldsForm):
     submission_key = forms.UUIDField(label=_("Save key"), widget=forms.HiddenInput, initial=uuid4)
     expected_updated_at = VersionField()
+    # Marks a save made by the status control, so a rendered retry keeps resolving its date.
+    status_control = forms.BooleanField(required=False, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -591,6 +593,7 @@ class PlantingEventForm(forms.Form):
     requires_a_date = True
     submission_key = forms.UUIDField(label=_("Save key"), widget=forms.HiddenInput, initial=uuid4)
     expected_updated_at = VersionField(required=False)
+    planting_expected_updated_at = VersionField(required=False)
     kind = forms.ChoiceField(label=_("Event type"), choices=PlantingEvent.Kind.choices)
     planned_date = forms.DateField(
         label=_("Planned date"),
@@ -602,12 +605,23 @@ class PlantingEventForm(forms.Form):
         required=False,
         widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
     )
+    area = RecordIDChoiceField(
+        label=_("Growing area"),
+        queryset=GrowingArea.objects.none(),
+        required=False,
+        empty_label=_("Unassigned area"),
+        help_text=_("Recording an area here also changes the planting's current area."),
+    )
     note = forms.CharField(
         label=_("Note"), required=False, widget=forms.Textarea(attrs={"rows": 3})
     )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, record=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["area"].paths = area_paths(list(GrowingArea.objects.all()))
+        self.fields["area"].queryset = GrowingArea.objects.filter(
+            Q(is_archived=False, children__isnull=True) | Q(pk=record.area_id if record else None)
+        ).distinct()
         describe_fields(self)
 
     def clean(self):

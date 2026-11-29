@@ -714,6 +714,12 @@ msgstr "Välj ett giltigt händelsedatum."
 msgid "Choose a variety of the selected crop, or leave it blank."
 msgstr "Välj en sort av den valda grödan eller lämna fältet tomt."
 
+msgid "Recording an area here also changes the planting's current area."
+msgstr "En yta som anges här ändrar även odlingens aktuella yta."
+
+msgid "Reload the planting before changing its area."
+msgstr "Läs om odlingen innan du ändrar dess yta."
+
 msgid "Choose an active area for a new association."
 msgstr "Välj en aktiv yta för en ny koppling."
 
@@ -1489,6 +1495,9 @@ msgstr "Avslutad"
 msgid "Current status"
 msgstr "Aktuell status"
 
+msgid "Start date"
+msgstr "Startdatum"
+
 msgid "Actual start date"
 msgstr "Faktiskt startdatum"
 
@@ -1736,6 +1745,9 @@ msgstr "Otillgängliga poster"
 
 msgid "Choose whether to remove the image."
 msgstr "Välj om bilden ska tas bort."
+
+msgid "End planting cycle"
+msgstr "Avsluta odlingsomgång"
 
 msgid "Complete planting cycle"
 msgstr "Avsluta odlingsomgång"

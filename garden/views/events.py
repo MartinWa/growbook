@@ -21,13 +21,19 @@ def planting_event_form(request, planting_pk, pk=None):
     planting = get_object_or_404(Planting.objects.select_related("crop"), pk=planting_pk)
     record = get_object_or_404(PlantingEvent, pk=pk, planting=planting) if pk is not None else None
     initial = (
-        {field: getattr(record, field) for field in ("kind", "planned_date", "actual_date", "note")}
+        {
+            field: getattr(record, field)
+            for field in ("kind", "planned_date", "actual_date", "area", "note")
+        }
         if record
         else {}
     )
     if record:
         initial["expected_updated_at"] = record.updated_at
-    form = PlantingEventForm(request.POST if request.method == "POST" else None, initial=initial)
+    initial["planting_expected_updated_at"] = planting.updated_at
+    form = PlantingEventForm(
+        request.POST if request.method == "POST" else None, record=record, initial=initial
+    )
     context = {
         "kind": "event",
         "form": form,

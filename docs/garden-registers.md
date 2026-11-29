@@ -24,7 +24,8 @@ page.
   bed** (**Pallkrage** in Swedish); stored text keeps the language it was entered in.
 - Area pages list the plantings assigned directly to that area across all years, with
   **All years**, the current year and previous/next year. Child areas' plantings stay on
-  their own pages.
+  their own pages. Each planting shows its first photo, or its variety's first photo when
+  it has none of its own.
 - The latest linked diary observations include descendant areas and archived associations;
   each record appears once, and **View all observations** appears when older entries exist.
 - **Manage growing areas** opens one maintenance list for top-level and child areas, shown
@@ -98,7 +99,8 @@ notes and other fields are not searched.
   collapses whitespace and casefolds; display names and notes are not translated. Archived
   records still reserve their names.
 - A crop with varieties or an area with children cannot be deleted; archive it or move its
-  dependents first. Referenced crops, varieties and areas cannot be deleted either.
+  dependents first. Referenced crops, varieties and areas cannot be deleted either, and an
+  area recorded on a cultivation event stays until that event is changed or deleted.
   Deleting an allowed record also removes its photos, with the files cleaned up after the
   database commit.
 - A variety used by any planting cannot change crop through an ordinary edit, even for an
