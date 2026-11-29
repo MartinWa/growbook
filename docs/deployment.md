@@ -33,7 +33,9 @@ installs hash-pinned Python dependencies exported from `uv.lock`, compiles trans
 collects static assets. It builds SQLite and a decoder-only HEIC library chain; pip is
 removed from the final runtime image. Build-time checks initialize WSGI as the default
 non-root user to catch unreadable collected assets. No local databases, photos, `.env`
-files or virtual environments enter the build context.
+files or virtual environments enter the build context. The image ships the committed
+`static/css/app.css`: the build copies `static/` and collects it, and no stage runs
+Tailwind, so a stale stylesheet is caught by CI rather than at deploy time.
 
 See [Dependency updates](development.md#dependency-updates) for lockfile maintenance. The
 HEIC packaging boundary is described in the

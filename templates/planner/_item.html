@@ -1,6 +1,8 @@
-<article class="calendar-item calendar-item-{{ item.kind }}{% if item.planned %} is-planned{% endif %}">
+<article class="calendar-item">
   <a class="calendar-item-title"{% if in_cell %} id="{{ item.element_id }}"{% endif %} href="{% if panel_link %}{% querystring item=item.item_param day=None %}{% else %}{{ item.primary_url }}{% endif %}">
-    {% if in_cell and item.cell_tag %}<span class="calendar-item-tag">{{ item.cell_tag }}</span>{% endif %}
+    {% if in_cell %}{% for symbol in item.kind_icons %}<svg class="icon calendar-item-icon" aria-hidden="true" focusable="false"><use href="#{{ symbol }}"/></svg>{% endfor %}{% endif %}
+    {% if in_cell and item.state_label %}<span class="visually-hidden">{{ item.state_label }}</span>{% endif %}
+    {% if in_cell %}{% for label in item.kind_labels %}<span class="visually-hidden">{{ label }}</span>{% endfor %}{% endif %}
     <span class="calendar-item-text">{{ item.title }}</span>
     {% if not in_cell and item.meta %}<span class="calendar-item-meta">{{ item.meta }}</span>{% endif %}
   </a>

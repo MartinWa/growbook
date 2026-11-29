@@ -18,6 +18,7 @@ from garden.services import (
     create_planting_event,
 )
 from planner.queries import year_range
+from planner.services import create_task
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -63,8 +64,30 @@ def make_entry(
     ).entry
 
 
+def make_task(user, *, day=date(2026, 5, 10), title="Synthetic task"):
+    return create_task(actor=user, planned_date=day, title=title).task
+
+
 def month_url(year=2026, month=5):
     return reverse("planner:month", args=[year, month])
+
+
+def day_cell(response, day):
+    return re.search(rf'data-date="{day}">(.*?)</td>', response.text, re.S).group(1)
+
+
+def cell_icons(cell):
+    return re.findall(r'<use href="(#[^"]+)"/>', cell)
+
+
+def cell_hidden_names(cell):
+    return re.findall(r'<span class="visually-hidden">([^<]+)</span>', cell)
+
+
+def cell_visible_text(cell):
+    """What a sighted reader sees: the hidden labels and the markup taken out."""
+    without_labels = re.sub(r'<span class="visually-hidden">[^<]*</span>', "", cell)
+    return re.sub(r"<[^>]+>", " ", without_labels)
 
 
 def heading_names(response):
@@ -357,6 +380,26 @@ def test_an_opened_item_shows_its_note_and_links(client, user, garden):
     assert 'class="calendar-item-title"' in response.text
 
 
+def test_an_opened_event_shows_its_type_once_and_its_note(client, user, garden):
+    event = create_planting_event(
+        actor=user,
+        planting=garden.planting,
+        kind="harvest_start",
+        planned_date=date(2026, 5, 10),
+        note="Synthetic event note",
+    ).record
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    page = client.get(f"{month_url()}?item=event-{event.pk}")
+    assert page.status_code == 200
+    dialog = page.text.split("<dialog", 1)[1].split("</dialog>")[0]
+    assert "Synthetic tomato · Synthetic batch" in dialog
+    # The heading is the crop chain, so the type is spelled once, in the panel's meta.
+    assert dialog.count("Harvest start") == 1
+    assert "Planned" in dialog
+    assert "Synthetic event note" in dialog
+
+
 def test_an_opened_item_outranks_an_opened_day(client, user, garden):
     event = make_event(user, garden, planned=date(2026, 5, 10))
     client.force_login(user)
@@ -413,15 +456,107 @@ def test_a_full_day_caps_the_cell_and_lists_every_item(client, user, garden):
     month = client.get(month_url())
     cell = re.search(r'data-date="2026-05-10">(.*?)</td>', month.text, re.S).group(1)
     assert cell.count('class="calendar-item-title"') == 3
+    assert cell_icons(cell) == ["#icon-sprout"] * 3
     assert garden.area.name not in cell
     assert "+1 more" in cell
     day = client.get(f"{month_url()}?day=10")
     assert day.status_code == 200
     # The day list addresses the same items without repeating their element ids.
     panel_items = re.search(r'class="calendar-panel-items">(.*?)</ul>', day.text, re.S).group(1)
-    assert f"{garden.planting.label} · {garden.area.name}" in panel_items
+    # The item's title names the planting, so the day list adds the growing area alone.
+    assert f"Planned · Sowing · {garden.area.name}" in panel_items
     for record in records:
         assert f"item=event-{record.pk}" in panel_items
+
+
+def test_every_item_kind_has_an_icon_and_a_hidden_name_in_both_languages(client, user, garden):
+    make_task(user, day=date(2026, 5, 4), title="Synthetic watering")
+    make_entry(user, day=date(2026, 5, 5), title="Synthetic note")
+    make_event(user, garden, kind="other", planned=date(2026, 5, 6))
+    make_entry(
+        user,
+        day=date(2026, 5, 7),
+        title="Synthetic paired note",
+        action=PlantingEventAction(plantings=(garden.planting.pk,), kind="sowing"),
+    )
+    client.force_login(user)
+    cells = {
+        "task": ("2026-05-04", ["#icon-list-todo"]),
+        "entry": ("2026-05-05", ["#icon-notebook-pen"]),
+        "event": ("2026-05-06", ["#icon-sprout"]),
+        "combined": ("2026-05-07", ["#icon-notebook-pen", "#icon-sprout"]),
+    }
+    texts = {
+        "task": "Synthetic watering",
+        "entry": "Synthetic note",
+        "event": "Synthetic tomato · Synthetic batch",
+        "combined": "Synthetic paired note",
+    }
+    badge_words = (
+        "Planned",
+        "Done",
+        "Diary",
+        "Other",
+        "Task",
+        "Planerad",
+        "Klart",
+        "Dagbok",
+        "Annan",
+        "Uppgift",
+    )
+    names = {
+        "sv": {
+            "task": ["Planerad", "Uppgift"],
+            "entry": ["Dagbok"],
+            "event": ["Planerad", "Annan"],
+            "combined": ["Klart", "Dagbok", "Sådd"],
+        },
+        "en": {
+            "task": ["Planned", "Task"],
+            "entry": ["Diary"],
+            "event": ["Planned", "Other"],
+            "combined": ["Done", "Diary", "Sowing"],
+        },
+    }
+    for language, expected in names.items():
+        client.cookies["django_language"] = language
+        page = client.get(month_url())
+        for kind, (day, icons) in cells.items():
+            cell = day_cell(page, day)
+            assert cell_icons(cell) == icons
+            # The state and the kind are read out in that order before the title.
+            assert cell_hidden_names(cell) == expected[kind]
+            # Nothing paints a badge back into the cell: no visible word names state or kind.
+            visible = cell_visible_text(cell)
+            assert not [word for word in badge_words if word in visible]
+            assert re.findall(r'class="calendar-item-text">([^<]+)<', cell) == [texts[kind]]
+
+
+def test_a_day_orders_planned_items_first_then_kind_and_title(client, user, garden):
+    make_task(user, day=date(2026, 5, 10), title="Synthetic watering")
+    make_event(user, garden, kind="harvest_start", planned=date(2026, 5, 10))
+    make_entry(user, day=date(2026, 5, 10), title="Synthetic note b")
+    make_entry(user, day=date(2026, 5, 10), title="Synthetic note a")
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    titles = r'class="calendar-item-text">([^<]+)<'
+    page = client.get(month_url())
+    cell = day_cell(page, "2026-05-10")
+    # A planned item leads, then the kind, then the title; the cell shows the first three.
+    assert re.findall(titles, cell) == [
+        "Synthetic tomato · Synthetic batch",
+        "Synthetic watering",
+        "Synthetic note a",
+    ]
+    assert "+1 more" in cell
+    day = client.get(f"{month_url()}?day=10")
+    panel_items = re.search(r'class="calendar-panel-items">(.*?)</ul>', day.text, re.S).group(1)
+    assert re.findall(titles, panel_items) == [
+        "Synthetic tomato · Synthetic batch",
+        "Synthetic watering",
+        "Synthetic note a",
+        "Synthetic note b",
+    ]
 
 
 def test_a_day_without_items_and_unknown_addresses_are_not_found(client, user, garden):
@@ -449,7 +584,9 @@ def test_previous_year_items_link_their_records(client, user, garden):
     assert response.status_code == 200
     side = re.search(r'<aside class="calendar-side".*?</aside>', response.text, re.S).group(0)
     assert f'href="{last_year.get_absolute_url()}"' in side
-    assert f"{garden.planting.label} · {garden.area.name}" in side
+    # The label is the item's title; the side's meta adds the growing area alone.
+    assert garden.planting.label in side
+    assert f"Sådd · {garden.area.name}" in side
 
 
 def test_the_htmx_request_returns_only_the_results(client, user, garden):

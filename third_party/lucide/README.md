@@ -1,10 +1,9 @@
 # Lucide icon subset
 
-The camera, images, check, search, user-round and x icons are from Lucide
-**0.468.0**, distributed
-under the ISC license, with inherited Feather attribution retained in
-[LICENSE](LICENSE). Use is free of charge; there is no subscription or runtime
-dependency.
+The camera, images, check, search, user-round, x, notebook-pen, sprout and
+list-todo icons are from Lucide **0.468.0**, distributed under the ISC license,
+with inherited Feather attribution retained in [LICENSE](LICENSE). Use is free
+of charge; there is no subscription or runtime dependency.
 
 Source: <https://github.com/lucide-icons/lucide/tree/0.468.0/icons>.
 The original SVG files are retained in `icons/`. Their geometry is copied into

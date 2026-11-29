@@ -72,6 +72,28 @@ def entry_label(entry):
     return excerpt
 
 
+def _label_without_repeats(label, parts):
+    """What a planting label adds beyond the crop chain, which a cell has already said.
+
+    Real labels restate their crop and variety, in either order and joined by a space or a
+    hyphen, and one cell stub has room only for what is left: on a Tomato / Sungold F1
+    planting, "Tomato Sungold F1 2026" and "Sungold F1 2026" both add just "2026". The
+    longest name goes first and each name once, so "Pepper Red" is not eaten by its own
+    "Pepper" prefix, and "Red-hot" survives a "Red" variety.
+    """
+    unused = sorted(parts, key=len, reverse=True)
+    while True:
+        for part in unused:
+            head, rest = label[: len(part)], label[len(part) :]
+            boundary = not rest or rest[:1] in (" ", "-")
+            if part and boundary and head.casefold() == part.casefold():
+                break
+        else:
+            return label
+        label = rest.lstrip(" -")
+        unused.remove(part)
+
+
 ITEM_SEPARATOR = "-"
 ITEM_KINDS = ("event", "entry", "task")
 CELL_LIMIT = 3
@@ -151,41 +173,68 @@ class CalendarItem:
             return task_label(self.task)
         if self.entry is not None:
             return entry_label(self.entry)
-        return str(self.event.get_kind_display())
+        # The cell names an event by its crop; the type is a hidden label and the panel's meta.
+        planting = self.event.planting
+        parts = [str(planting.crop)]
+        if planting.variety_id:
+            parts.append(planting.variety.name)
+        label = _label_without_repeats(planting.label, parts)
+        if label:
+            parts.append(label)
+        return " · ".join(parts)
 
     @property
-    def context(self):
+    def kind_labels(self):
+        """The item's kind as text: a cell has no badge left to name it to a screen reader."""
+        if self.task is not None:
+            return (_("Task"),)
+        if self.entry is not None:
+            labels = [_("Diary")]
+            if self.event is not None:
+                labels.append(str(self.event.get_kind_display()))
+            return tuple(labels)
+        return (str(self.event.get_kind_display()),)
+
+    @property
+    def kind_icons(self):
+        """The sprite symbols a month cell shows for this item, in reading order."""
+        if self.task is not None:
+            return ("icon-list-todo",)
+        if self.entry is not None and self.event is not None:
+            return ("icon-notebook-pen", "icon-sprout")
+        return ("icon-notebook-pen",) if self.entry is not None else ("icon-sprout",)
+
+    @property
+    def context_parts(self):
+        """Where the record sits, kept apart: an area's own name may contain " · "."""
         if self.task is not None:
             link = next(iter(self.task.links.all()), None)
-            return f"{link.target}" if link is not None else ""
+            return (f"{link.target}",) if link is not None else ()
         if self.event is None:
-            return ""
+            return ()
         planting = self.event.planting
         parts = [planting.label or str(planting.crop)]
         if planting.area_id:
             parts.append(planting.area.name)
-        return " · ".join(parts)
+        return tuple(parts)
+
+    @property
+    def context(self):
+        return " · ".join(self.context_parts)
 
     @property
     def meta(self):
-        """Type and state as text, never colour alone."""
-        type_label = ""
-        context = self.context
-        if self.task is not None:
-            type_label = _("Task")
-        elif self.entry is not None:
-            type_label = _("Diary")
-            if self.event is not None:
-                context = f"{self.event.get_kind_display()} · {context}"
-        parts = [self.state_label, type_label, context]
-        return " · ".join(part for part in parts if part)
+        """State, kind and context as text, never colour alone.
 
-    @property
-    def cell_tag(self):
-        """The short badge in a month cell: the state first, then the entry category."""
-        if self.state_label:
-            return self.state_label
-        return _("Diary") if self.entry is not None else ""
+        A stand-alone event's title already is its planting's crop chain, so only that part is
+        left out here; the growing area is kept whole, because its own name may contain " · "
+        and says what the title cannot. Every other kind keeps all of its context.
+        """
+        context = list(self.context_parts)
+        if self.event is not None and self.entry is None:
+            context = context[1:]
+        parts = [self.state_label, *self.kind_labels, *context]
+        return " · ".join(part for part in parts if part)
 
     @property
     def entry_url(self):

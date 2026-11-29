@@ -317,7 +317,9 @@ def test_a_task_can_be_added_and_ticked_off_from_the_month(browser_endpoint, liv
         expect(panel).to_be_visible()
         expect(panel).to_contain_text("Planned for May 14, 2026")
         done_day = page.locator('.calendar-day[data-date="2026-05-09"]')
-        expect(done_day).to_contain_text("Done")
+        # The state is no longer painted: the label's accessible name carries state and kind.
+        done_label = re.compile(r"^Done Task Synthetic browser task$")
+        expect(done_day.get_by_role("link", name=done_label)).to_have_count(1)
         expect(done_day.locator(f"#calendar-item-task-{task_id}")).to_have_count(1)
 
 

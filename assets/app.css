@@ -2192,33 +2192,26 @@
     @apply bg-base-200/70;
   }
 
-  /* Below this the badge would leave no room for the title, so the title takes its own line. */
+  /* A cell icon sizes with the label text, takes its colour from it, and never shrinks. */
+  .calendar-item-icon {
+    @apply h-4 w-4;
+  }
+
+  /* Above the tablet band an icon and its label share a line: the label keeps a legible stub
+     and truncates, and wrapping stays only as the fallback for a narrower cell. */
   .calendar-item-text {
     @apply min-w-0 flex-1 truncate;
-    min-inline-size: 4.5rem;
+    min-inline-size: 2.5rem;
+  }
+
+  /* Only a label that follows an icon stands off it, so two icons read as a pair, not a glyph. */
+  .calendar-item-icon ~ .calendar-item-text {
+    margin-inline-start: 0.25rem;
   }
 
   .calendar-item-meta {
     @apply w-full text-xs text-secondary;
     overflow-wrap: anywhere;
-  }
-
-  .calendar-item-tag {
-    @apply shrink-0 rounded-full px-1.5 text-[0.7rem] font-semibold text-secondary;
-    background: color-mix(in srgb, var(--color-base-200) 80%, transparent);
-    line-height: 1.6;
-  }
-
-  /* A recorded state reads as done; an entry's own category stays neutral. */
-  .calendar-item:not(.is-planned):not(.calendar-item-entry) .calendar-item-tag {
-    background: var(--color-success);
-    color: var(--color-success-content);
-  }
-
-  /* An adjacent month's badge follows that cell's dimming, whatever its state. */
-  .calendar-day.is-outside .calendar-item .calendar-item-tag {
-    background: color-mix(in srgb, var(--color-base-300) 45%, transparent);
-    color: var(--color-muted);
   }
 
   .calendar-empty {
@@ -2367,6 +2360,20 @@
 
     .calendar-more {
       @apply min-h-11 px-3 text-sm;
+    }
+  }
+
+  /* In the tablet band a paired row's two icons and a legible stub fit from about 795px, where
+     the content box passes the 80.75px they need; at 820 that is 14.875 + 6.375 + 14.875 +
+     6.375 + 4.25 + 34 = 80.75px. Below that the label takes its own line, as it does anywhere
+     a cell is too narrow for the icon and the stub. */
+  @media (min-width: 701px) and (max-width: 900px) {
+    .calendar-item-icon {
+      @apply h-3.5 w-3.5;
+    }
+
+    .calendar-item-text {
+      min-inline-size: 2rem;
     }
   }
 }
