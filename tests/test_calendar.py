@@ -182,6 +182,56 @@ def test_a_hyphenated_label_that_repeats_the_crop_chain_is_trimmed(user, garden)
     assert month_items(2026, 5)[0].title == "Synthetic tomato · Synthetic variety · 2026"
 
 
+def test_a_label_that_repeats_only_the_variety_is_trimmed(user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    planting = create_planting(
+        actor=user,
+        crop=garden.crop,
+        variety=variety,
+        start_year=2026,
+        label="Synthetic variety 2026",
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    # The label opens with the variety, not the crop, and still loses only what repeats.
+    assert month_items(2026, 5)[0].title == "Synthetic tomato · Synthetic variety · 2026"
+
+
+def test_a_label_that_starts_with_the_longer_name_is_trimmed_at_once(user, garden):
+    crop = create_crop(actor=user, name="Synthetic pepper").record
+    variety = create_variety(actor=user, crop=crop, name="Synthetic pepper red").record
+    planting = create_planting(
+        actor=user,
+        crop=crop,
+        variety=variety,
+        start_year=2026,
+        label="Synthetic pepper red 2026",
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    # The repeat is taken whole, not eaten by the crop prefix it starts with.
+    assert month_items(2026, 5)[0].title == "Synthetic pepper · Synthetic pepper red · 2026"
+
+
+def test_a_name_is_stripped_once_so_a_hyphenated_word_survives(user, garden):
+    crop = create_crop(actor=user, name="Synthetic pepper").record
+    variety = create_variety(actor=user, crop=crop, name="Red").record
+    planting = create_planting(
+        actor=user,
+        crop=crop,
+        variety=variety,
+        start_year=2026,
+        label="Synthetic pepper Red Red-hot trial",
+    ).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    # The variety is consumed once; "Red-hot" is the label's own word, not another repeat.
+    assert month_items(2026, 5)[0].title == "Synthetic pepper · Red · Red-hot trial"
+
+
 def test_the_label_the_service_writes_from_the_names_is_not_repeated(user, garden):
     variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
     planting = create_planting(
@@ -217,6 +267,32 @@ def test_an_unlabelled_planting_is_named_once_in_the_panel(user, garden):
         assert item.title == "Synthetic tomato"
         # The title is the crop, so the meta adds the growing area alone.
         assert item.meta == "Planerad · Sådd · Synthetic bed"
+
+
+def test_an_area_name_that_contains_the_separator_is_kept_whole(user, garden):
+    area = create_area(actor=user, name="Synthetic tomato · West").record
+    planting = create_planting(actor=user, crop=garden.crop, start_year=2026, area=area).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    item = month_items(2026, 5)[0]
+    with translation.override("sv"):
+        assert item.title == "Synthetic tomato"
+        # An area's own separator is not a boundary to cut an area name on.
+        assert item.meta == "Planerad · Sådd · Synthetic tomato · West"
+
+
+def test_an_area_named_like_the_crop_still_appears_in_the_meta(user, garden):
+    area = create_area(actor=user, name="Synthetic tomato").record
+    planting = create_planting(actor=user, crop=garden.crop, start_year=2026, area=area).record
+    create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 10)
+    )
+    item = month_items(2026, 5)[0]
+    with translation.override("sv"):
+        assert item.title == "Synthetic tomato"
+        # The area repeats the crop but still says where the planting grows.
+        assert item.meta == "Planerad · Sådd · Synthetic tomato"
 
 
 def test_a_task_keeps_its_linked_area_when_the_title_names_it(user, garden):

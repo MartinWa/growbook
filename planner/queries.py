@@ -75,15 +75,23 @@ def entry_label(entry):
 def _label_without_repeats(label, parts):
     """What a planting label adds beyond the crop chain, which a cell has already said.
 
-    Real labels restate their crop and variety, and one cell stub has room for the rest only:
-    on a Tomato / Sungold F1 planting, "Tomato Sungold F1 2026" adds just "2026".
+    Real labels restate their crop and variety, in either order and joined by a space or a
+    hyphen, and one cell stub has room only for what is left: on a Tomato / Sungold F1
+    planting, "Tomato Sungold F1 2026" and "Sungold F1 2026" both add just "2026". The
+    longest name goes first and each name once, so "Pepper Red" is not eaten by its own
+    "Pepper" prefix, and "Red-hot" survives a "Red" variety.
     """
-    for part in parts:
-        head, rest = label[: len(part)], label[len(part) :]
-        if head.casefold() != part.casefold() or (rest and rest[:1] not in (" ", "-")):
+    unused = sorted(parts, key=len, reverse=True)
+    while True:
+        for part in unused:
+            head, rest = label[: len(part)], label[len(part) :]
+            boundary = not rest or rest[:1] in (" ", "-")
+            if part and boundary and head.casefold() == part.casefold():
+                break
+        else:
             return label
         label = rest.lstrip(" -")
-    return label
+        unused.remove(part)
 
 
 ITEM_SEPARATOR = "-"
@@ -197,33 +205,35 @@ class CalendarItem:
         return ("icon-notebook-pen",) if self.entry is not None else ("icon-sprout",)
 
     @property
-    def context(self):
+    def context_parts(self):
+        """Where the record sits, kept apart: an area's own name may contain " · "."""
         if self.task is not None:
             link = next(iter(self.task.links.all()), None)
-            return f"{link.target}" if link is not None else ""
+            return (f"{link.target}",) if link is not None else ()
         if self.event is None:
-            return ""
+            return ()
         planting = self.event.planting
         parts = [planting.label or str(planting.crop)]
         if planting.area_id:
             parts.append(planting.area.name)
-        return " · ".join(parts)
+        return tuple(parts)
+
+    @property
+    def context(self):
+        return " · ".join(self.context_parts)
 
     @property
     def meta(self):
         """State, kind and context as text, never colour alone.
 
-        A context part an event's title already names is left out, so an unlabelled planting
-        is not named twice in the panel. Only an event's title speaks for its planting; a
-        task's or a pair's is about something else, so their context is kept whole.
+        A stand-alone event's title already is its planting's crop chain, so only that part is
+        left out here; the growing area is kept whole, because its own name may contain " · "
+        and says what the title cannot. Every other kind keeps all of its context.
         """
-        context = self.context
+        context = list(self.context_parts)
         if self.event is not None and self.entry is None:
-            named = {part.casefold() for part in self.title.split(" · ") if part}
-            context = " · ".join(
-                part for part in context.split(" · ") if part and part.casefold() not in named
-            )
-        parts = [self.state_label, *self.kind_labels, context]
+            context = context[1:]
+        parts = [self.state_label, *self.kind_labels, *context]
         return " · ".join(part for part in parts if part)
 
     @property
