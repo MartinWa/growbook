@@ -355,6 +355,8 @@ class CycleEvaluationMixin:
 class CycleEditForm(CycleEvaluationMixin, CycleFieldsForm):
     submission_key = forms.UUIDField(label=_("Save key"), widget=forms.HiddenInput, initial=uuid4)
     expected_updated_at = VersionField()
+    # Marks a save made by the status control, so a rendered retry keeps resolving its date.
+    status_control = forms.BooleanField(required=False, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

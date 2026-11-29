@@ -126,7 +126,7 @@ def cycle_form(request, pk, action=None):
         if valid_post(request, form):
             evaluation_values = form.evaluation_values()
             values = {**form.cleaned_data, **evaluation_values, "actor": request.user, "pk": pk}
-            if not action and request.POST.get("status_control"):
+            if not action and values.pop("status_control", False):
                 # The form clears dates for Planned and Ongoing. Only the start date of
                 # Ongoing is left to the writer, so an overnight draft cannot submit the
                 # render date, and the retry keeps one fingerprint.

@@ -462,9 +462,12 @@ class CaptureForm(TaggedForm):
                     )
                 else:
                     evaluation_values = selected_form.evaluation_values()
+                    values = selected_form.cleaned_data.copy()
+                    # The status-control marker belongs to the calendar panel, not the diary.
+                    values.pop("status_control", None)
                     cleaned["action"] = CycleStatusAction(
                         planting=cleaned["action_planting"],
-                        **selected_form.cleaned_data,
+                        **values,
                         **evaluation_values,
                     )
         if not cleaned.get("body") and not cleaned.get("camera") and not cleaned.get("library"):

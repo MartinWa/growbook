@@ -929,6 +929,39 @@ def test_status_control_replays_an_overnight_save(client, user, catalog, monkeyp
     assert cycle.status == PlantingCycle.Status.ONGOING and cycle.started_on == opened
 
 
+def test_status_control_retry_from_a_failed_save_keeps_its_marker(
+    client, user, catalog, monkeypatch
+):
+    from django.db import OperationalError
+
+    from garden.services import cycles as cycle_services
+
+    client.force_login(user)
+    cycle = catalog["planting"].cycle
+    cycle.refresh_from_db()
+    path = reverse("garden:cycle-edit", args=[cycle.pk])
+    data = {
+        "status": PlantingCycle.Status.ONGOING,
+        "status_control": "1",
+        "submission_key": str(uuid4()),
+        "expected_updated_at": cycle.updated_at.isoformat(),
+        "category_ids": [str(pk) for pk in cycle.categories.values_list("pk", flat=True)],
+    }
+    real = cycle_services.edit_cycle
+
+    def fail_once(*args, **kwargs):
+        monkeypatch.setattr(cycle_services, "edit_cycle", real)
+        raise OperationalError("Synthetic contention")
+
+    monkeypatch.setattr(cycle_services, "edit_cycle", fail_once)
+    response = client.post(path, data)
+    assert response.status_code == 503
+    assert 'name="status_control"' in response.text
+    assert client.post(path, data).status_code == 302
+    cycle.refresh_from_db()
+    assert cycle.status == PlantingCycle.Status.ONGOING and cycle.started_on is not None
+
+
 def test_event_area_refuses_an_archived_area_the_planting_still_uses(user, catalog):
     from django.core.exceptions import ValidationError
 
