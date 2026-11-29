@@ -540,6 +540,82 @@ def test_every_event_an_observation_recorded_stays_out_of_inference(user, garden
     assert [value.entry for value in items if value.kind == "combined"] == [recorded]
 
 
+def record_second_event(user, entry, planting, link, day):
+    """Add an event outside the month to an observation that already recorded one."""
+    return update_entry(
+        actor=user,
+        pk=entry.pk,
+        date=entry.date,
+        body=entry.body,
+        show_in_calendar=True,
+        links=[("planting", link.planting_id), ("planting", planting.pk)],
+        event_rows=[
+            {
+                "event": link.event_id,
+                "planting": None,
+                "expected_updated_at": link.event.updated_at,
+                "kind": link.event.kind,
+                "planned_date": link.event.planned_date,
+                "actual_date": link.event.actual_date,
+                "note": link.event.note,
+                "remove": False,
+            },
+            {
+                "event": None,
+                "planting": planting.pk,
+                "expected_updated_at": None,
+                "kind": "other",
+                "planned_date": None,
+                "actual_date": day,
+                "note": "",
+                "remove": False,
+            },
+        ],
+        expected_updated_at=entry.updated_at,
+    )
+
+
+def test_an_observation_follows_its_first_recorded_event_across_months(user, garden):
+    other = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, label="Synthetic second"
+    ).record
+    entry = make_entry(
+        user,
+        day=date(2026, 5, 9),
+        show_in_calendar=True,
+        action=PlantingEventAction(
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 6, 2)
+        ),
+    )
+    link = entry.events.get()
+    entry = record_second_event(user, entry, other, link, date(2026, 5, 9))
+    may = month_items(2026, 5)
+    # The observation is paired with its first recorded event, which is in June, so it keeps
+    # its own date instead of moving to the second event's day.
+    assert sorted((item.kind, item.day) for item in may) == [
+        ("entry", date(2026, 5, 9)),
+        ("event", date(2026, 5, 9)),
+    ]
+    assert [item.entry for item in may if item.kind == "entry"] == [entry]
+
+
+def test_an_observation_without_an_event_in_the_month_is_not_inferred(user, garden):
+    entry = make_entry(
+        user,
+        day=date(2026, 5, 9),
+        show_in_calendar=True,
+        action=PlantingEventAction(
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 6, 2)
+        ),
+    )
+    unrelated = make_event(user, garden, kind="harvest_end", actual=date(2026, 5, 9))
+    may = month_items(2026, 5)
+    # The observation recorded an event, so it never claims an event another save created.
+    assert sorted(item.kind for item in may) == ["entry", "event"]
+    assert [item.event for item in may if item.kind == "event"] == [unrelated]
+    assert [item.entry for item in may if item.kind == "entry"] == [entry]
+
+
 def test_a_hidden_observation_still_reserves_the_events_it_recorded(user, garden):
     other = create_planting(
         actor=user, crop=garden.crop, start_year=2026, label="Synthetic second"

@@ -365,22 +365,28 @@ def month_items(year, month, *, area=None, crop=None, variety=None, planting=Non
         by_planting[(event.planting_id, day)].append(event)
     items = {("event", pk): item for pk, item in by_event.items()} if show_events else {}
     if show_entries:
-        entries = (
+        entries = list(
             entry_queryset(**filters)
             .filter(show_in_calendar=True, date__range=(start, end))
             .prefetch_related(ENTRY_LINKS)
             .order_by("date", "created_at", "pk")
         )
-        # Every event an observation recorded is reserved, including the events of one that
-        # is not shown, so an inference can never take an event from the save that made it.
+        shown = {entry.pk for entry in entries}
+        # Every recorded event in the month is reserved, including the events of an observation
+        # that is not shown, so an inference can never take an event from the save that made it.
+        # Each shown observation keeps all of its rows in order, whatever month they fall in,
+        # so its first recorded event stays the one it is paired with.
         recorded = defaultdict(list)
+        claimed = set()
         for entry_id, event_id in (
-            DiaryEntryEvent.objects.filter(event_id__in=by_event.keys())
+            DiaryEntryEvent.objects.filter(Q(entry_id__in=shown) | Q(event_id__in=by_event.keys()))
             .order_by("id")
             .values_list("entry_id", "event_id")
         ):
-            recorded[entry_id].append(event_id)
-        claimed = {event_id for event_ids in recorded.values() for event_id in event_ids}
+            if entry_id in shown:
+                recorded[entry_id].append(event_id)
+            if event_id in by_event:
+                claimed.add(event_id)
         inferred = []
         # Recorded links first, so an inference can never take an event from its own save.
         for entry in entries:

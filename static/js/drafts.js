@@ -85,6 +85,8 @@
     const discard = notice.querySelector("[data-draft-discard]");
     const state = {dirty: false};
     states.add(state);
+    const totals = form.querySelector('[name="event-row-TOTAL_FORMS"]');
+    const renderedTotals = totals?.value;
     let baseline = values(form, allowField);
     let initialTokens = values(form, allowToken);
     let retained = form.dataset.draftBound === "true";
@@ -227,8 +229,9 @@
         return;
       }
       const recreated = name === "action_plantings";
-      if (!inputs.length && !(recreated || tags.includes(name) || name.endsWith("category_ids"))) return;
-      if (!inputs.length && !form.querySelector(`#id_${name}`)) return;
+      const rowField = kind === "entry" && (row.test(name) || rowToken.test(name));
+      if (!inputs.length && !(recreated || rowField || tags.includes(name) || name.endsWith("category_ids"))) return;
+      if (!inputs.length && !(rowField || form.querySelector(`#id_${name}`))) return;
       const input = inputs[0];
       if (input?.tagName === "SELECT") {
         for (const value of entries) {
@@ -239,6 +242,14 @@
           }
         }
         for (const option of input.options) option.selected = entries.includes(option.value);
+      } else if (rowField && !inputs.length) {
+        // A row the page no longer renders still belongs to the submission it was sent with.
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = name;
+        field.value = entries[0] || "";
+        field.setAttribute("data-draft-retry-row", "");
+        form.append(field);
       } else if (recreated || inputs.some(item => ["checkbox", "radio"].includes(item.type)) || tags.includes(name) || name.endsWith("category_ids") || name === "remove_photos") {
         for (const value of entries) {
           if (inputs.some(item => item.value === value)) continue;
@@ -288,6 +299,25 @@
         field.append(label, text);
         copy.append(field);
       } });
+    }
+    function reopenRows(draft) {
+      // The submission is repeated whole: the page can render fewer rows than the draft names,
+      // and a row it now renders as recorded can have been sent as a new one.
+      let count = Number(totals?.value || 0);
+      for (const name of Object.keys(draft.fields)) {
+        const index = rowIndex.exec(name)?.[1];
+        if (index === undefined) continue;
+        count = Math.max(count, Number(index) + 1);
+        if (!name.endsWith("-planting")) continue;
+        const identity = draft.fields[name.replace(/-planting$/, "-event")] || [];
+        const select = form.querySelector(`[name="${name}"]`);
+        if (select?.disabled && !identity.some(String)) select.disabled = false;
+      }
+      if (totals && count > Number(totals.value || 0)) totals.value = String(count);
+    }
+    function resetRows() {
+      form.querySelectorAll("[data-draft-retry-row]").forEach(input => input.remove());
+      if (totals && renderedTotals !== undefined) totals.value = renderedTotals;
     }
     function staleRows(draft) {
       // A row whose recorded event changed elsewhere keeps the values the server rendered, so
@@ -376,6 +406,7 @@
           };
           for (const [name, entries] of Object.entries(draft.fields)) apply(name, entries);
           for (const [name, entries] of Object.entries(draft.tokens)) apply(name, entries);
+          if (kind === "entry") reopenRows(draft);
           expectedUploads = draft.uploads;
           recoveringUploads = missingPhotos();
           retained = draft.unsaved;
@@ -398,6 +429,7 @@
       expectedUploads = {};
       recoveringUploads = false;
       resetMembers();
+      resetRows();
       copy.hidden = true;
       copy.replaceChildren();
       storage(store => store.removeItem(key));
