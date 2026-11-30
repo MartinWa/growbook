@@ -2857,6 +2857,12 @@ msgstr "%(label)s: lämnad som den är, eftersom den här bockningen startar odl
 msgid "%(label)s: already recorded on %(date)s, so its date was kept."
 msgstr "%(label)s: redan registrerad %(date)s, så datumet behölls."
 
+msgid "%(label)s: left as it is, because its cycle already records this day."
+msgstr "%(label)s: lämnad som den är, eftersom dess odlingscykel redan registrerar den här dagen."
+
+msgid "%(label)s: the cycle already records %(date)s."
+msgstr "%(label)s: odlingscykeln registrerar redan %(date)s."
+
 msgid "%(label)s: context only, so this record is unchanged."
 msgstr "%(label)s: endast sammanhang, så posten är oförändrad."
 

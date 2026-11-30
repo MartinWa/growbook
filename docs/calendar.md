@@ -112,7 +112,8 @@ describe where the work belongs and are left unchanged.
 A tick keeps a date an event already has: two tasks may link one event, and the second
 tick says the event is already recorded rather than moving it. When a task links both a
 planting and an event of that planting's cycle, the cycle records the completion and the
-event is left alone.
+event is left alone — unless that cycle was already running from another day, which does
+not record this one, so the event carries the completion instead.
 
 A tick is final. It reports one line per link, and a link that cannot be written says why
 and names the links the same tick already wrote. **Reopen task** clears the completion day

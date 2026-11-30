@@ -596,9 +596,7 @@ def test_copying_a_previous_year_task_keeps_only_an_outstanding_event(client, us
             title="Synthetic copying",
             links=(("event", event.pk),),
         ).task
-        page = client.get(
-            reverse("planner:task-new", args=[2026, 5]), {"from": f"task-{task.pk}"}
-        )
+        page = client.get(reverse("planner:task-new", args=[2026, 5]), {"from": f"task-{task.pk}"})
         assert page.status_code == 200
         # A recorded event belongs to the year that recorded it; an outstanding one is still
         # the work the copy is for.
