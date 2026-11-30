@@ -72,7 +72,7 @@ jobs:
           docker compose -f compose.development.yaml up -d --no-build growbook
           docker compose -f compose.development.yaml exec -T growbook python tools/check_development.py
       - name: Run application tests
-        run: docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q --durations=20
+        run: docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q -n 4 --dist worksteal --durations=20
       - name: Stop development containers
         if: always()
         run: docker compose -f compose.development.yaml down
