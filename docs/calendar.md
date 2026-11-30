@@ -119,7 +119,8 @@ you tick appears on the day you did it. It is a quick read of the month rather t
 complete archive. It lists observations only when they are marked **Show in calendar**,
 exactly as the grid does, and it says so above its list. It also ignores the active
 filters, so the whole month stays readable while the grid narrows, and an item opened from
-it keeps the filters you chose.
+it keeps the filters you chose: it opens the label the overview listed, stays expanded, and
+returns focus to its row when you close the panel.
 
 A month with nothing recorded or planned states that instead of showing an empty list.
 

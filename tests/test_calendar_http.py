@@ -294,11 +294,10 @@ def test_the_month_page_needs_no_per_item_queries(client, user, garden, django_a
         make_entry(user, day=date(2026, 5, day), show_in_calendar=True)
     client.force_login(user)
     # Session, user, events, entries with their links and event rows, tasks with their
-    # links, one query per filter choice, and the side column's two lists. The monthly
-    # overview builds the same labels as the grid, unfiltered, through the same builder,
-    # so it costs that builder's five queries and no per-row query: one more panel would
-    # need its own reason.
-    with django_assert_num_queries(20):
+    # links and one query per filter choice. An unfiltered month builds its labels once,
+    # and the side column and the panel's fallback reuse that same list, so the overview
+    # costs no query of its own and no row costs one.
+    with django_assert_num_queries(15):
         response = client.get(month_url())
     assert response.status_code == 200
 
@@ -803,3 +802,77 @@ def test_the_month_note_is_gone_from_the_page_and_its_route(client, user):
     client.cookies["django_language"] = "en"
     assert "Month note" not in client.get(month_url()).text
     assert client.get("/calendar/2026/5/note/").status_code == 404
+
+
+def test_an_overview_row_opens_the_label_it_lists_while_a_filter_hides_the_event(
+    client, user, garden
+):
+    entry = make_entry(
+        user,
+        day=date(2026, 5, 9),
+        title="Synthetic filtered observation",
+        show_in_calendar=True,
+        action=PlantingEventAction(
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 5, 12)
+        ),
+    )
+    event = entry.events.get()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    # The type filter keeps observations and hides the event they recorded, so the grid's
+    # own link and the overview row no longer show the same label.
+    filtered = f"{month_url()}?type=entry"
+    panel = overview_panel(client.get(filtered))
+    row = re.search(r'href="([^"]*item=entry-\d+[^"]*)"', panel).group(1)
+    row = unescape(row)
+    assert "from=overview" in row
+    opened = client.get(urljoin(filtered, row))
+    # The overview row opens the label it listed: the paired one, on the event's day.
+    assert opened.context["panel"]["item"].day == date(2026, 5, 12)
+    assert opened.context["panel"]["item"].kind == "combined"
+    assert f"#event-{event.event_id}" in opened.text
+    # The grid's own link keeps the grid's answer: the label the filter left, without the
+    # event it hid.
+    grid = client.get(f"{filtered}&item=entry-{entry.pk}")
+    assert grid.context["panel"]["item"].kind == "entry"
+    assert f"#event-{event.event_id}" not in grid.text
+
+
+def test_an_overview_row_keeps_the_overview_open_and_focus_returns_to_it(client, user, garden):
+    entry = make_entry(
+        user, day=date(2026, 5, 9), title="Synthetic overview focus", show_in_calendar=True
+    )
+    client.force_login(user)
+    row_id = f"calendar-overview-item-entry-{entry.pk}"
+    page = client.get(f"{month_url()}?area={garden.area.pk}")
+    row = re.search(r'href="([^"]*from=overview[^"]*)"', page.text).group(1)
+    opened = client.get(urljoin(f"{month_url()}?area={garden.area.pk}", unescape(row)))
+    # The list the reader came from stays open, and closing returns focus to that row.
+    assert re.search(r'<details class="calendar-overview" open>', opened.text)
+    assert f'id="{row_id}"' in opened.text
+    assert f'data-return-focus="{row_id}"' in opened.text
+    # Closing keeps the filters and drops both the opened item and its origin.
+    assert f'data-close-url="{month_url()}?area={garden.area.pk}"' in opened.text
+
+
+def test_a_filtered_month_shares_one_unfiltered_build(
+    client, user, garden, django_assert_num_queries
+):
+    entry = make_entry(
+        user,
+        day=date(2026, 5, 9),
+        title="Synthetic shared build",
+        show_in_calendar=True,
+        action=PlantingEventAction(
+            plantings=(garden.planting.pk,), kind="sowing", actual_date=date(2026, 5, 12)
+        ),
+    )
+    client.force_login(user)
+    # The filter hides the event the observation recorded, so the side column and the opened
+    # row read the same unfiltered build: opening an item costs nothing on top of the page.
+    with django_assert_num_queries(18):
+        opened = client.get(f"{month_url()}?type=entry&item=entry-{entry.pk}&from=overview")
+    assert opened.status_code == 200
+    assert opened.context["panel"]["item"].kind == "combined"
+    with django_assert_num_queries(18):
+        assert client.get(f"{month_url()}?type=entry").status_code == 200

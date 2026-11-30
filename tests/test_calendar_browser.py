@@ -368,3 +368,27 @@ def test_the_month_vignette_is_decorative_and_desktop_only(browser_endpoint, liv
         login(page, live_server, user, "en")
         page.goto(live_server.url + month_url())
         expect(page.locator(".calendar-vignette")).to_be_hidden()
+
+
+def test_an_overview_row_opens_the_panel_and_focus_returns_to_the_row(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        overview = page.locator("details.calendar-overview")
+        expect(overview).to_have_js_property("open", False)
+        overview.locator("summary").click()
+        row = page.locator(f"#calendar-overview-item-entry-{garden.entry.pk}")
+        expect(row).to_be_visible()
+        row.click()
+        panel = page.locator("dialog[data-calendar-panel]")
+        expect(panel).to_be_visible()
+        expect(page.locator("#calendar-panel-title")).to_be_focused()
+        assert "from=overview" in page.url
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(page).not_to_have_url(re.compile(r"from="))
+        # The list the reader came from stays open, and focus returns to that row.
+        expect(overview).to_have_js_property("open", True)
+        expect(page.locator(f"#calendar-overview-item-entry-{garden.entry.pk}")).to_be_focused()

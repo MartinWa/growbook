@@ -45,7 +45,7 @@ def _active_filters(request, form, year, month):
             selected = form.cleaned_data.get(name)
             display = field.label_from_instance(selected) if selected is not None else chosen[0]
         remaining = request.GET.copy()
-        for key in (name, "item", "day"):
+        for key in (name, "item", "day", "from"):
             remaining.pop(key, None)
         query = remaining.urlencode()
         chips.append(
@@ -86,12 +86,20 @@ def _month_page(request, year, month):
         if day is None:
             raise Http404
     context = queries.month_context(
-        year, month, today=today, filters=form.values, address=address, day=day
+        year,
+        month,
+        today=today,
+        filters=form.values,
+        address=address,
+        day=day,
+        # A side-column row names the surface it was read on, so its link resolves
+        # against the labels that row listed rather than the filtered grid's.
+        address_from="overview" if request.GET.get("from") == "overview" else None,
     )
     if address is not None and context["panel"] is None:
         raise Http404
     close_query = request.GET.copy()
-    for key in ("item", "day"):
+    for key in ("item", "day", "from"):
         close_query.pop(key, None)
     close_url = reverse("planner:month", args=[year, month])
     if close_query:
@@ -134,7 +142,7 @@ def current_month(request):
     today = timezone.localdate()
     url = reverse("planner:month", args=[today.year, today.month])
     query = request.GET.copy()
-    for key in ("item", "day"):
+    for key in ("item", "day", "from"):
         query.pop(key, None)
     if query:
         url = f"{url}?{query.urlencode()}"
