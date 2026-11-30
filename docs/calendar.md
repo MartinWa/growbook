@@ -109,6 +109,11 @@ planting's cycle starts on that day, and a linked planting event is dated as don
 place, without recording a second event. Other links — a growing area, crop or variety —
 describe where the work belongs and are left unchanged.
 
+A tick keeps a date an event already has: two tasks may link one event, and the second
+tick says the event is already recorded rather than moving it. When a task links both a
+planting and an event of that planting's cycle, the cycle records the completion and the
+event is left alone.
+
 A tick is final. It reports one line per link, and a link that cannot be written says why
 and names the links the same tick already wrote. **Reopen task** clears the completion day
 only: the cycle keeps its start and the event keeps its date, so reopening is not an undo.
@@ -120,8 +125,9 @@ The side column's first panel lists the same month one year earlier: planting ev
 observations, tasks and any paired items, each linking to its record. It follows the
 active filters, and a task appears on the day it was completed. **Add to this year** opens
 the same task form with the previous year's title, note, link and day; the date is always
-yours to choose, and saving creates an ordinary task in the shown month. Nothing is copied
-into the current year automatically.
+yours to choose, and saving creates an ordinary task in the shown month. A link to an event
+that is already recorded stays in its own year, so the copy carries only an outstanding
+event or a register. Nothing is copied into the current year automatically.
 
 An observation copies its planting link, or its sole area, crop or variety link. Several
 non-planting tags leave the task unlinked so you can choose the record yourself.

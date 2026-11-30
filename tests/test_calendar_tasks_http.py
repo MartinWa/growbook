@@ -579,3 +579,27 @@ def test_the_tick_reports_a_link_that_was_left_alone(client, user, garden):
     page = client.get(response.url)
     assert "cycle started on" in page.text
     assert "left as it is" in page.text
+
+
+def test_copying_a_previous_year_task_keeps_only_an_outstanding_event(client, user, garden):
+    recorded = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", actual_date=date(2025, 5, 4)
+    ).record
+    outstanding = create_planting_event(
+        actor=user, planting=garden.planting, kind="transplant", planned_date=date(2025, 5, 6)
+    ).record
+    client.force_login(user)
+    for event, expected in ((recorded, []), (outstanding, [f"event-{outstanding.pk}"])):
+        task = services.create_task(
+            actor=user,
+            planned_date=date(2025, 5, 4),
+            title="Synthetic copying",
+            links=(("event", event.pk),),
+        ).task
+        page = client.get(
+            reverse("planner:task-new", args=[2026, 5]), {"from": f"task-{task.pk}"}
+        )
+        assert page.status_code == 200
+        # A recorded event belongs to the year that recorded it; an outstanding one is still
+        # the work the copy is for.
+        assert (page.context["form"]["link"].value() or []) == expected

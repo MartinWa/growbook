@@ -25,7 +25,7 @@ ENTRY_LINKS = Prefetch("links", queryset=DiaryLink.objects.filter(planting__isnu
 TASK_LINKS = Prefetch(
     "links",
     queryset=TaskLink.objects.select_related(
-        "area", "crop", "variety__crop", "planting__crop", "event"
+        "area", "crop", "variety__crop", "planting__crop", "event__planting"
     ),
 )
 
@@ -372,20 +372,27 @@ def task_queryset(*, area=None, crop=None, variety=None, planting=None):
     if area is not None:
         area_ids = _area_ids(area)
         tasks = tasks.filter(
-            Q(links__area_id__in=area_ids) | Q(links__planting__area_id__in=area_ids)
+            Q(links__area_id__in=area_ids)
+            | Q(links__planting__area_id__in=area_ids)
+            | Q(links__event__planting__area_id__in=area_ids)
         )
     if crop is not None:
         tasks = tasks.filter(
             Q(links__crop_id=crop.pk)
             | Q(links__variety__crop_id=crop.pk)
             | Q(links__planting__crop_id=crop.pk)
+            | Q(links__event__planting__crop_id=crop.pk)
         )
     if variety is not None:
         tasks = tasks.filter(
-            Q(links__variety_id=variety.pk) | Q(links__planting__variety_id=variety.pk)
+            Q(links__variety_id=variety.pk)
+            | Q(links__planting__variety_id=variety.pk)
+            | Q(links__event__planting__variety_id=variety.pk)
         )
     if planting is not None:
-        tasks = tasks.filter(links__planting_id=planting.pk)
+        tasks = tasks.filter(
+            Q(links__planting_id=planting.pk) | Q(links__event__planting_id=planting.pk)
+        )
     return tasks.distinct()
 
 

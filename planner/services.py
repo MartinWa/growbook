@@ -5,7 +5,7 @@ from datetime import date
 from uuid import uuid5
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
@@ -318,7 +318,17 @@ def _day_text(day):
 
 
 def _tick_event(actor, event, day, key, label):
-    """Date one linked event at the completion day, keeping the event it already is."""
+    """Date one linked event at the completion day, keeping a date it already has.
+
+    Two tasks may link one event, and a task copied into this year may carry a link to an
+    event that is already recorded, so a tick never replaces a recorded date.
+    """
+    if event.actual_date is not None:
+        return TickOutcome(
+            label,
+            message=_("%(label)s: already recorded on %(date)s, so its date was kept.")
+            % {"label": label, "date": _day_text(event.actual_date)},
+        )
     garden_events.edit_planting_event(
         actor=actor,
         pk=event.pk,
@@ -361,18 +371,19 @@ def _tick_planting(actor, planting, day, label):
     )
 
 
-def _tick_link(*, actor, link, day, key, started, written):
+def _tick_link(*, actor, link, day, key, cycles, written):
     """One link's share of a tick: the record that defines its completion, or why none."""
     label = queries.link_label(link)
     try:
         if link.event_id is not None:
-            if link.event.planting_id in started:
-                # One tick reports one outcome: the cycle is the record that defines it.
+            if link.event.planting.cycle_id in cycles:
+                # The cycle is the record that defines this completion, and a batch shares
+                # one, so an event on any planting of it is left to the cycle as well.
                 return TickOutcome(
                     label,
                     message=_(
                         "%(label)s: left as it is, because this tick starts the cycle "
-                        "of the same planting."
+                        "that records it."
                     )
                     % {"label": label},
                 )
@@ -403,6 +414,13 @@ def _tick_link(*, actor, link, day, key, started, written):
     return outcome
 
 
+def _completed_by_this_submission(actor, key):
+    """Whether an interrupted tick already completed its task under this submission key."""
+    return PlannerSubmission.objects.filter(
+        key=uuid5(key, "task"), author=actor, kind="task"
+    ).exists()
+
+
 def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_updated_at):
     """Tick a task off and write the record that defines its completion.
 
@@ -428,43 +446,56 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
         missing=_("This task no longer exists. Reload the calendar."),
         changed=_("This task changed while the form was open. Reload it before saving again."),
     )
-    links = list(task.links.select_related("area", "crop", "variety", "planting", "event"))
-    # The task first: it checks the version, so a form left open writes no other record.
-    completed = complete_task(
-        actor=actor,
-        pk=task_id,
-        completed_on=day,
-        submission_key=uuid5(key, "task"),
-        expected_updated_at=version,
+    links = list(
+        task.links.select_related("area", "crop", "variety", "planting", "event__planting")
     )
-    # The cycle comes first: an event of the same planting is left to the cycle that
-    # defines the completion, and that decision has to follow the outcome, not the order
-    # the links happen to be stored in.
-    ordered = sorted(links, key=lambda link: link.event_id is not None)
-    started, written, outcomes = set(), [], {}
-    for link in ordered:
-        outcome = _tick_link(
-            actor=actor, link=link, day=day, key=key, started=started, written=tuple(written)
+    # The cycles this tick starts, read from the links rather than from what the records
+    # happen to say, so a retry or a second request reaches the same decision about an
+    # event instead of dating what the first request deliberately left alone.
+    cycles = {link.planting.cycle_id for link in links if link.planting_id is not None}
+    # The task first: it checks the version, so a form left open writes no other record.
+    try:
+        completed = complete_task(
+            actor=actor,
+            pk=task_id,
+            completed_on=day,
+            submission_key=uuid5(key, "task"),
+            expected_updated_at=version,
         )
-        outcomes[link.pk] = outcome
+    except PlannerConflict:
+        # An interrupted tick resumes: this submission already completed the task, so the
+        # links it did not reach are still applied and reported.
+        if not _completed_by_this_submission(actor, key):
+            raise
+        completed = TaskResult(PlannedTask.objects.get(pk=task_id), replayed=True)
+    written, outcomes = [], []
+    for link in links:
+        outcome = _tick_link(
+            actor=actor, link=link, day=day, key=key, cycles=cycles, written=tuple(written)
+        )
+        outcomes.append(outcome)
         if outcome.written:
             written.append(outcome.label)
-            if link.planting_id is not None:
-                started.add(link.planting_id)
+    replayed = True
     with transaction.atomic(), validated_write():
         _active_actor(actor)
-        replayed = _receipt(key, actor, "tick", fingerprint) is not None
-        if not replayed:
-            receipt = PlannerSubmission(
-                key=key, author=actor, kind="tick", payload_sha256=fingerprint, task_id=task_id
-            )
-            receipt.full_clean()
-            receipt.save()
-    return TickResult(
-        completed.task,
-        replayed=replayed,
-        outcomes=tuple(outcomes[link.pk] for link in links),
-    )
+        if _receipt(key, actor, "tick", fingerprint) is None:
+            replayed = False
+            try:
+                with transaction.atomic():
+                    receipt = PlannerSubmission(
+                        key=key,
+                        author=actor,
+                        kind="tick",
+                        payload_sha256=fingerprint,
+                        task_id=task_id,
+                    )
+                    receipt.full_clean()
+                    receipt.save()
+            except IntegrityError:
+                # A concurrent request with this key claimed it first; its writes replay here.
+                replayed = True
+    return TickResult(completed.task, replayed=replayed, outcomes=tuple(outcomes))
 
 
 def delete_task(*, actor, pk, expected_updated_at):

@@ -220,7 +220,16 @@ def _source_task_values(item, year, month):
     if item.task is not None:
         title = item.task.title
         note = item.task.note
-        first = next(iter(item.task.links.all()), None)
+        # A recorded event belongs to the year that recorded it, so a copy does not carry
+        # that link forward; an outstanding one may still be the work this task is for.
+        first = next(
+            (
+                candidate
+                for candidate in item.task.links.all()
+                if candidate.event_id is None or candidate.event.actual_date is None
+            ),
+            None,
+        )
         link = _link_address(first)
     elif item.event is not None:
         planting = item.event.planting

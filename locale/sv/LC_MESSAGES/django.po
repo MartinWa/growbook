@@ -2851,8 +2851,11 @@ msgstr "%(label)s: odlingscykeln startades %(date)s."
 msgid "%(label)s: the cycle is already %(status)s, so nothing was recorded."
 msgstr "%(label)s: odlingscykeln är redan %(status)s, så inget registrerades."
 
-msgid "%(label)s: left as it is, because this tick starts the cycle of the same planting."
-msgstr "%(label)s: lämnad som den är, eftersom den här bockningen startar odlingscykeln för samma odling."
+msgid "%(label)s: left as it is, because this tick starts the cycle that records it."
+msgstr "%(label)s: lämnad som den är, eftersom den här bockningen startar odlingscykeln som registrerar den."
+
+msgid "%(label)s: already recorded on %(date)s, so its date was kept."
+msgstr "%(label)s: redan registrerad %(date)s, så datumet behölls."
 
 msgid "%(label)s: context only, so this record is unchanged."
 msgstr "%(label)s: endast sammanhang, så posten är oförändrad."

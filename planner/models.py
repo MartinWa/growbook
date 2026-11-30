@@ -103,24 +103,28 @@ class TaskLink(ValidatedModel):
                         crop__isnull=True,
                         variety__isnull=True,
                         planting__isnull=True,
+                        event__isnull=True,
                     )
                     | Q(
                         area__isnull=True,
                         crop__isnull=False,
                         variety__isnull=True,
                         planting__isnull=True,
+                        event__isnull=True,
                     )
                     | Q(
                         area__isnull=True,
                         crop__isnull=True,
                         variety__isnull=False,
                         planting__isnull=True,
+                        event__isnull=True,
                     )
                     | Q(
                         area__isnull=True,
                         crop__isnull=True,
                         variety__isnull=True,
                         planting__isnull=False,
+                        event__isnull=True,
                     )
                     | Q(
                         area__isnull=True,
