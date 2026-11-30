@@ -445,6 +445,43 @@ def _completed_by_this_submission(actor, key, task_id, version, day):
     ).first()
 
 
+def _tick_read(task_id, version, resumption):
+    """The task this tick works on, together with the links it was saved to write.
+
+    The version and the links are read in one transaction, so an edit that commits while
+    this request is reading cannot hand the links of a later form to this submission. A
+    resumed tick is bound to the links it had when it completed the task.
+    """
+    with transaction.atomic():
+        if resumption is None:
+            task = _current(
+                PlannedTask,
+                task_id,
+                version,
+                missing=_("This task no longer exists. Reload the calendar."),
+                changed=_(
+                    "This task changed while the form was open. Reload it before saving again."
+                ),
+            )
+        else:
+            task = PlannedTask.objects.filter(pk=task_id).first()
+            if task is None:
+                raise PlannerConflict(_("This record was deleted. It was not recreated."))
+            if task.updated_at > resumption.created_at:
+                # The links may have been edited since, and this submission's completion day
+                # would then fall on records it never named.
+                raise PlannerConflict(
+                    _(
+                        "This task changed after it was completed. Reload the calendar and tick "
+                        "it again."
+                    )
+                )
+        links = list(
+            task.links.select_related("area", "crop", "variety", "planting", "event__planting")
+        )
+    return task, links
+
+
 def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_updated_at):
     """Tick a task off and write the record that defines its completion.
 
@@ -464,31 +501,22 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
     if retry is not None:
         return TickResult(retry, replayed=True)
     resumption = _completed_by_this_submission(actor, key, task_id, version, day)
+    try:
+        task, links = _tick_read(task_id, version, resumption)
+    except PlannerConflict:
+        # The other copy of this submission may have completed the task just after the check
+        # above, which makes this request a resumption rather than a stale form.
+        resumption = _completed_by_this_submission(actor, key, task_id, version, day)
+        if resumption is None:
+            raise
+        task, links = _tick_read(task_id, version, resumption)
     if resumption is not None:
-        # An interrupted tick resumes from the task it already completed: the version it
-        # sent is spent, and the links it never reached are still applied and reported.
-        task = PlannedTask.objects.filter(pk=task_id).first()
-        if task is None:
-            raise PlannerConflict(_("This record was deleted. It was not recreated."))
-        if task.updated_at > resumption.created_at:
-            # The links may have been edited since, and this submission's completion day
-            # would then fall on records it never named.
-            raise PlannerConflict(
-                _(
-                    "This task changed after it was completed. Reload the calendar and tick "
-                    "it again."
-                )
-            )
+        # An interrupted tick resumes from the task it already completed: the version it sent
+        # is spent, and the links it never reached are still applied and reported.
         completed = TaskResult(task, replayed=True)
     else:
-        task = _current(
-            PlannedTask,
-            task_id,
-            version,
-            missing=_("This task no longer exists. Reload the calendar."),
-            changed=_("This task changed while the form was open. Reload it before saving again."),
-        )
-        # The task first: it checks the version, so a form left open writes no other record.
+        # The task first: it checks the version again, so a form left open writes no other
+        # record, and it is the only write a stale version can reach.
         completed = complete_task(
             actor=actor,
             pk=task_id,
@@ -496,9 +524,6 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
             submission_key=uuid5(key, "task"),
             expected_updated_at=version,
         )
-    links = list(
-        task.links.select_related("area", "crop", "variety", "planting", "event__planting")
-    )
     # Only a planting this task links can record this completion. A cycle reached through an
     # event alone says nothing about the day, so that event is dated here instead of skipped.
     started_now, records_day, written, outcomes = set(), set(), [], {}

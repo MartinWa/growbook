@@ -1,6 +1,7 @@
 """Calendar views: the read-only month and planned tasks."""
 
 from datetime import date
+from uuid import UUID
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -9,6 +10,8 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.http import urlencode
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -56,6 +59,27 @@ def _active_filters(request, form, year, month):
             }
         )
     return chips
+
+
+def _retry_form(request):
+    """The unfinished tick an address carries, so it can be finished as it began.
+
+    A tick that stops partway must resume with the submission key and record version it
+    started with, and with the day it was given, rather than with a fresh key or today.
+    """
+    if not request.GET.get("retry"):
+        return None
+    try:
+        key = UUID(request.GET["retry"])
+        version = parse_datetime(request.GET.get("retry_version", ""))
+        day = date.fromisoformat(request.GET.get("retry_date", ""))
+    except AttributeError, TypeError, ValueError:
+        return None
+    if version is None:
+        return None
+    return TaskActionForm(
+        initial={"submission_key": key, "expected_updated_at": version, "completed_on": day}
+    )
 
 
 def _month_url(day):
@@ -143,6 +167,7 @@ def _month_page(request, year, month):
             "results_id": RESULTS_ID,
             "clear_filters_url": reverse("planner:month", args=[year, month]),
             "active_filters": _active_filters(request, form, year, month),
+            "retry_form": _retry_form(request),
             "todo_items": _todo_items(context["overview_items"]),
             "new_task_url": (
                 f"{reverse('planner:task-new', args=[year, month])}"
@@ -374,12 +399,14 @@ def _action(request, pk, *, complete):
     if not valid_post(request, form):
         messages.error(request, _("The task was not changed. Reload the calendar and try again."))
         return redirect(_month_url(record.display_day))
+    # The day this submission was given, so a retry can keep it instead of defaulting to today.
+    day = form.cleaned_data.get("completed_on") or timezone.localdate()
     try:
         if complete:
             result = services.tick_task(
                 actor=request.user,
                 pk=record.pk,
-                completed_on=form.cleaned_data.get("completed_on") or timezone.localdate(),
+                completed_on=day,
                 submission_key=form.cleaned_data["submission_key"],
                 expected_updated_at=form.cleaned_data["expected_updated_at"],
             )
@@ -409,16 +436,23 @@ def _action(request, pk, *, complete):
     except OperationalError:
         fresh = PlannedTask.objects.filter(pk=record.pk).first() or record
         if complete:
-            # The task may be completed with its links only half written. The task's own panel
-            # is where reopening is offered, so that is where the reader can finish the tick.
+            # The tick stopped partway. Its panel offers the same submission again, carrying
+            # the key, version and day it began with, so finishing it keeps that day.
             messages.error(
                 request,
                 _(
-                    "The task was completed, but a linked record may not have been written. "
-                    "Open the task, reopen it, and tick it again to finish."
+                    "The tick did not finish, so a linked record may still be missing. Finish "
+                    "it below to keep the day it began with."
                 ),
             )
-            return redirect(_task_url(fresh))
+            retry = urlencode(
+                {
+                    "retry": form.cleaned_data["submission_key"],
+                    "retry_version": form.cleaned_data["expected_updated_at"].isoformat(),
+                    "retry_date": day.isoformat(),
+                }
+            )
+            return redirect(f"{_task_url(fresh)}&{retry}")
         messages.error(
             request,
             _("The change could not be completed. Reload the calendar and try again."),

@@ -3,6 +3,7 @@
 import re
 from datetime import date
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pytest
@@ -604,27 +605,67 @@ def test_copying_a_previous_year_task_keeps_only_an_outstanding_event(client, us
         assert (page.context["form"]["link"].value() or []) == expected
 
 
-def test_a_tick_that_fails_points_back_at_the_task(client, user, monkeypatch):
+def test_a_tick_that_stops_partway_is_finished_with_the_day_it_began(
+    client, user, garden, monkeypatch
+):
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
     task = services.create_task(
-        actor=user, planned_date=date(2026, 5, 10), title="Synthetic task"
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic interrupted work",
+        links=(("event", event.pk),),
     ).task
+    real_tick = services.tick_task
+    attempts = []
 
-    def boom(**kwargs):
-        raise OperationalError("synthetic interruption")
+    def stops_once(**kwargs):
+        attempts.append(kwargs)
+        if len(attempts) == 1:
+            raise OperationalError("synthetic interruption")
+        return real_tick(**kwargs)
 
-    monkeypatch.setattr(services, "tick_task", boom)
+    monkeypatch.setattr(services, "tick_task", stops_once)
     client.force_login(user)
     client.cookies["django_language"] = "en"
+    key = uuid4()
     response = client.post(
         reverse("planner:task-complete", args=[task.pk]),
         {
-            "submission_key": str(uuid4()),
+            "submission_key": str(key),
             "expected_updated_at": task.updated_at.isoformat(),
             "completed_on": "2026-05-12",
         },
     )
-    # The task panel is where reopening is offered, so a half-written tick lands there.
+    # The panel offers the same submission again, with the day it was given rather than today.
     assert response.status_code == 302
-    assert response.url == reverse("planner:month", args=[2026, 5]) + f"?item=task-{task.pk}"
+    assert response.url.startswith(
+        reverse("planner:month", args=[2026, 5]) + f"?item=task-{task.pk}&retry="
+    )
+    carried = parse_qs(urlparse(response.url).query)
+    assert carried["retry"] == [str(key)]
+    assert carried["retry_version"] == [task.updated_at.isoformat()]
+    assert carried["retry_date"] == ["2026-05-12"]
     page = client.get(response.url)
-    assert "reopen it, and tick it again" in page.text
+    retry_form = page.context["retry_form"]
+    assert retry_form is not None
+    assert retry_form["completed_on"].value() == date(2026, 5, 12)
+    assert str(retry_form["submission_key"].value()) == str(key)
+    # The day is carried in the form the panel renders, not only in the form object.
+    assert 'name="completed_on" value="2026-05-12"' in page.text
+    assert "Finish this tick" in page.text
+    finished = client.post(
+        reverse("planner:task-complete", args=[task.pk]),
+        {
+            "submission_key": str(retry_form["submission_key"].value()),
+            "expected_updated_at": retry_form["expected_updated_at"].value(),
+            "completed_on": retry_form["completed_on"].value(),
+        },
+    )
+    assert finished.status_code == 302
+    task.refresh_from_db()
+    event.refresh_from_db()
+    # The link the interrupted tick never reached is written with the day the tick began with.
+    assert task.completed_on == date(2026, 5, 12)
+    assert event.actual_date == date(2026, 5, 12)
