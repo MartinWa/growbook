@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.db import OperationalError
 from django.urls import reverse
 from django.utils import timezone
 
@@ -601,3 +602,29 @@ def test_copying_a_previous_year_task_keeps_only_an_outstanding_event(client, us
         # A recorded event belongs to the year that recorded it; an outstanding one is still
         # the work the copy is for.
         assert (page.context["form"]["link"].value() or []) == expected
+
+
+def test_a_tick_that_fails_points_back_at_the_task(client, user, monkeypatch):
+    task = services.create_task(
+        actor=user, planned_date=date(2026, 5, 10), title="Synthetic task"
+    ).task
+
+    def boom(**kwargs):
+        raise OperationalError("synthetic interruption")
+
+    monkeypatch.setattr(services, "tick_task", boom)
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-complete", args=[task.pk]),
+        {
+            "submission_key": str(uuid4()),
+            "expected_updated_at": task.updated_at.isoformat(),
+            "completed_on": "2026-05-12",
+        },
+    )
+    # The task panel is where reopening is offered, so a half-written tick lands there.
+    assert response.status_code == 302
+    assert response.url == reverse("planner:month", args=[2026, 5]) + f"?item=task-{task.pk}"
+    page = client.get(response.url)
+    assert "reopen it, and tick it again" in page.text

@@ -2863,6 +2863,12 @@ msgstr "%(label)s: lämnad som den är, eftersom dess odlingscykel redan registr
 msgid "%(label)s: the cycle already records %(date)s."
 msgstr "%(label)s: odlingscykeln registrerar redan %(date)s."
 
+msgid "This task changed after it was completed. Reload the calendar and tick it again."
+msgstr "Uppgiften ändrades efter att den slutfördes. Ladda om kalendern och bocka av den igen."
+
+msgid "The task was completed, but a linked record may not have been written. Open the task, reopen it, and tick it again to finish."
+msgstr "Uppgiften slutfördes, men en länkad post kanske inte skrevs. Öppna uppgiften, återöppna den och bocka av den igen för att slutföra."
+
 msgid "%(label)s: context only, so this record is unchanged."
 msgstr "%(label)s: endast sammanhang, så posten är oförändrad."
 

@@ -116,8 +116,10 @@ event is left alone — unless that cycle was already running from another day, 
 not record this one, so the event carries the completion instead.
 
 A tick is final. It reports one line per link, and a link that cannot be written says why
-and names the links the same tick already wrote. **Reopen task** clears the completion day
-only: the cycle keeps its start and the event keeps its date, so reopening is not an undo.
+and names the links the same tick already wrote. If a tick cannot finish at all, the
+calendar opens the task and says to reopen it and tick it again, which finishes what the
+first attempt did not reach. **Reopen task** clears the completion day only: the cycle keeps
+its start and the event keeps its date, so reopening is not an undo.
 Ticking completes the task whatever a link reports, so a task is never left half planned.
 
 ## This time last year

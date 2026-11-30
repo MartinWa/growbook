@@ -407,11 +407,23 @@ def _action(request, pk, *, complete):
         messages.error(request, " ".join(exc.messages))
         return redirect(_month_url(record.display_day))
     except OperationalError:
+        fresh = PlannedTask.objects.filter(pk=record.pk).first() or record
+        if complete:
+            # The task may be completed with its links only half written. The task's own panel
+            # is where reopening is offered, so that is where the reader can finish the tick.
+            messages.error(
+                request,
+                _(
+                    "The task was completed, but a linked record may not have been written. "
+                    "Open the task, reopen it, and tick it again to finish."
+                ),
+            )
+            return redirect(_task_url(fresh))
         messages.error(
             request,
             _("The change could not be completed. Reload the calendar and try again."),
         )
-        return redirect(_month_url(record.display_day))
+        return redirect(_month_url(fresh.display_day))
     return redirect(_task_url(result.task))
 
 

@@ -687,3 +687,75 @@ def test_an_event_is_dated_when_the_cycle_was_already_ongoing(user, garden):
     assert event.actual_date == date(2026, 5, 15)
     assert "already Ongoing, so nothing was recorded" in result.outcomes[0].message
     assert result.outcomes[1].written
+
+
+def test_an_event_is_dated_when_only_it_is_linked_and_its_cycle_started_today(user, garden):
+    planting = create_planting(
+        actor=user,
+        crop=garden["crop"],
+        start_year=2026,
+        area=garden["child"],
+        label="Synthetic started batch",
+        status=PlantingCycle.Status.ONGOING,
+        started_on=date(2026, 5, 15),
+    ).record
+    event = create_planting_event(
+        actor=user, planting=planting, kind="transplant", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    result = tick(user, task)
+    event.refresh_from_db()
+    # The task links no planting, so nothing else can carry this completion.
+    assert result.outcomes[0].written, result.outcomes[0].message
+    assert event.actual_date == date(2026, 5, 15)
+
+
+def test_a_resumed_tick_is_rejected_when_the_task_changed_after_it_was_completed(
+    user, garden, monkeypatch
+):
+    recorded = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", recorded.pk),))
+    key = receipts.submission_key(None)
+    rendered_version = task.updated_at
+    real = services._tick_link
+
+    def fail_once(**kwargs):
+        raise OperationalError("synthetic interruption")
+
+    monkeypatch.setattr(services, "_tick_link", fail_once)
+    with pytest.raises(OperationalError):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    # The links are edited before the retry, so the old completion day would land on a record
+    # this submission never named.
+    added = create_planting_event(
+        actor=user, planting=garden["planting"], kind="transplant", planned_date=date(2026, 5, 13)
+    ).record
+    changed = PlannedTask.objects.get(pk=task.pk)
+    services.edit_task(
+        actor=user,
+        pk=task.pk,
+        planned_date=changed.planned_date,
+        title=changed.title,
+        links=(("event", recorded.pk), ("event", added.pk)),
+        expected_updated_at=changed.updated_at,
+    )
+    monkeypatch.setattr(services, "_tick_link", real)
+    with pytest.raises(services.PlannerConflict, match="changed after it was completed"):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    for event in (recorded, added):
+        event.refresh_from_db()
+        assert event.actual_date is None

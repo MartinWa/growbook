@@ -430,7 +430,7 @@ def _tick_link(*, actor, link, day, key, started_now, records_day, written):
 
 
 def _completed_by_this_submission(actor, key, task_id, version, day):
-    """Whether this submission already completed this task with this exact content.
+    """The receipt of this submission's own task completion, or None.
 
     The receipt is matched by its own payload, so a key reused for another task or another
     completion day is a conflict rather than a resumption.
@@ -442,7 +442,7 @@ def _completed_by_this_submission(actor, key, task_id, version, day):
         kind="task",
         task_id=task_id,
         payload_sha256=completion,
-    ).exists()
+    ).first()
 
 
 def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_updated_at):
@@ -463,12 +463,22 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
     retry = _receipt(key, actor, "tick", fingerprint)
     if retry is not None:
         return TickResult(retry, replayed=True)
-    if _completed_by_this_submission(actor, key, task_id, version, day):
+    resumption = _completed_by_this_submission(actor, key, task_id, version, day)
+    if resumption is not None:
         # An interrupted tick resumes from the task it already completed: the version it
         # sent is spent, and the links it never reached are still applied and reported.
         task = PlannedTask.objects.filter(pk=task_id).first()
         if task is None:
             raise PlannerConflict(_("This record was deleted. It was not recreated."))
+        if task.updated_at > resumption.created_at:
+            # The links may have been edited since, and this submission's completion day
+            # would then fall on records it never named.
+            raise PlannerConflict(
+                _(
+                    "This task changed after it was completed. Reload the calendar and tick "
+                    "it again."
+                )
+            )
         completed = TaskResult(task, replayed=True)
     else:
         task = _current(
@@ -489,16 +499,9 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
     links = list(
         task.links.select_related("area", "crop", "variety", "planting", "event__planting")
     )
-    # What each cycle records, read once: a cycle is the record that defines a completion
-    # and a batch shares one, so an event on any member is answered by its cycle.
-    cycle_ids = {link.planting.cycle_id for link in links if link.planting_id is not None}
-    cycle_ids |= {link.event.planting.cycle_id for link in links if link.event_id is not None}
-    cycles = {cycle.pk: cycle for cycle in PlantingCycle.objects.filter(pk__in=cycle_ids)}
-    # A cycle already records this day when it started on it; a planned cycle joins this set
-    # once this tick starts it, and a cycle this tick could not start leaves its event to be
-    # dated here instead.
-    records_day = {cycle_id for cycle_id, cycle in cycles.items() if cycle.started_on == day}
-    started_now, written, outcomes = set(), [], {}
+    # Only a planting this task links can record this completion. A cycle reached through an
+    # event alone says nothing about the day, so that event is dated here instead of skipped.
+    started_now, records_day, written, outcomes = set(), set(), [], {}
     # Cycles first: an event is answered by a cycle only after that cycle's start is known.
     for link in sorted(links, key=lambda link: link.event_id is not None):
         outcome = _tick_link(
@@ -513,9 +516,14 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
         outcomes[link.pk] = outcome
         if outcome.written:
             written.append(outcome.label)
-            if link.planting_id is not None:
-                started_now.add(link.planting.cycle_id)
-                records_day.add(link.planting.cycle_id)
+        if link.planting_id is not None:
+            # Read the cycle again: a concurrent tick may have started it between this
+            # request's own attempt and now, and that start is what records this day.
+            cycle = PlantingCycle.objects.get(pk=link.planting.cycle_id)
+            if cycle.started_on == day:
+                records_day.add(cycle.pk)
+                if outcome.written:
+                    started_now.add(cycle.pk)
     replayed = True
     with transaction.atomic(), validated_write():
         _active_actor(actor)
