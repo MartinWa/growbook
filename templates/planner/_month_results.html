@@ -69,6 +69,35 @@
           {% endif %}
         </details>
       </section>
+      <section class="calendar-card" aria-labelledby="calendar-todo-title">
+        <details class="calendar-todo"{% if panel.todo_open %} open{% endif %}>
+          <summary><h2 id="calendar-todo-title" class="calendar-side-title">{% translate 'To do' %}</h2><span class="filter-arrow" aria-hidden="true"></span></summary>
+          <p class="field-help">{% translate 'A tick is final: it completes the task and records the linked planting or event. Reopening the task clears its completion day only.' %}</p>
+          {% if todo_items %}
+          <ul class="calendar-todo-items">
+            {% for row in todo_items %}
+            <li class="calendar-todo-row">
+              <form class="calendar-todo-form" method="post" action="{% url 'planner:task-complete' row.item.task.pk %}">
+                {% csrf_token %}
+                {{ row.form.submission_key }}{{ row.form.expected_updated_at }}
+                <button class="calendar-todo-check" type="submit" aria-label="{% blocktranslate with title=row.item.title %}Tick off {{ title }}{% endblocktranslate %}"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-check"/></svg></button>
+              </form>
+              <time class="calendar-todo-day" datetime="{{ row.item.day|date:'Y-m-d' }}">{{ row.item.day|date:'j M' }}</time>
+              {% querystring item=row.item.item_param day=None from='todo' as row_link %}
+              {% include 'planner/_item.html' with item=row.item in_cell=True anchor_id=row.item.todo_element_id item_link=row_link %}
+              {% if row.links %}
+              <ul class="calendar-todo-links">
+                {% for label in row.links %}<li>{{ label }}</li>{% endfor %}
+              </ul>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="field-help">{% translate 'No planned work is left in this month.' %}</p>
+          {% endif %}
+        </details>
+      </section>
     </aside>
   </div>
   {% include 'planner/_panel.html' %}

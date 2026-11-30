@@ -137,8 +137,13 @@ file-backed SQLite/WAL, not an in-memory substitute for contention.
 Test invocations share the development state volume, so stop the service and leave no
 `compose run` container behind before starting a suite: a run whose CLI was interrupted
 keeps its container alive, collides with the next run, and reports mass failures that say
-nothing about the code. Run one suite at a time, and prefer the one test file you changed
-while iterating.
+nothing about the code. Run one suite at a time.
+
+Both suites take four workers (`-n 4 --dist worksteal`), each with its own file-backed
+database under `/state/test-state/gw*`, so the application suite finishes in under three
+minutes and the browser suite in four; `-n 2` is the fallback for a small machine. Do not
+run the whole suite to check one change: run the file you touched while iterating, and the
+full suite once before you report.
 
 Run the full [browser suite](docs/development.md#browser-tests) when requested, to confirm
 Playwright works locally, or when interactive changes need regression coverage. Reuse

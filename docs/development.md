@@ -102,13 +102,20 @@ belong in source control.
 ## Test and check
 
 ```powershell
-docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q
+docker compose -f compose.development.yaml run --rm growbook python tools/run_tests.py -q -n 4 --dist worksteal
 docker compose -f compose.development.yaml run --rm growbook ruff check .
 docker compose -f compose.development.yaml run --rm growbook ruff format --check .
 docker compose -f compose.development.yaml run --rm growbook python tools/check_no_private_data.py
 docker compose -f compose.development.yaml run --rm growbook python manage.py check --database default
 docker compose -f compose.development.yaml run --rm growbook python manage.py makemigrations --check --dry-run
 ```
+
+Both suites run four workers by default: each worker gets its own file-backed SQLite/WAL
+database and static directory under `/state/test-state/gw*`, so the whole application suite
+takes under three minutes on a workstation that runs the browser suite in four. Use `-n 2`
+where four workers exceed the machine, and omit `-n` for serial debugging. Run one test
+invocation at a time: two invocations share the state volume and produce failures that say
+nothing about the code.
 
 `tools/check_no_private_data.py` fails when a tracked file name or a tracked file's text
 looks like private data: a `planning/` or `reference/` directory, dumps, databases, exports,

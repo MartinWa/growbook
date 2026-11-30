@@ -24,7 +24,9 @@ EXCERPT_LENGTH = 80
 ENTRY_LINKS = Prefetch("links", queryset=DiaryLink.objects.filter(planting__isnull=False))
 TASK_LINKS = Prefetch(
     "links",
-    queryset=TaskLink.objects.select_related("area", "crop", "variety__crop", "planting__crop"),
+    queryset=TaskLink.objects.select_related(
+        "area", "crop", "variety__crop", "planting__crop", "event__planting"
+    ),
 )
 
 
@@ -72,6 +74,15 @@ def entry_label(entry):
     return excerpt
 
 
+def link_label(link):
+    """One line naming a task's linked record; an event names its kind and its day."""
+    if link.event_id is not None:
+        event = link.event
+        day = event.actual_date or event.planned_date
+        return f"{event.get_kind_display()} · {date_format(day, 'DATE_FORMAT')}"
+    return str(link.target)
+
+
 def _label_without_repeats(label, parts):
     """What a planting label adds beyond the crop chain, which a cell has already said.
 
@@ -96,6 +107,8 @@ def _label_without_repeats(label, parts):
 
 ITEM_SEPARATOR = "-"
 ITEM_KINDS = ("event", "entry", "task")
+# The side column's lists read the unfiltered month, so an opened row keeps their labels.
+SIDE_COLUMNS = ("overview", "todo")
 CELL_LIMIT = 3
 # A day is at most two digits and a signed 64-bit primary key at most nineteen; eighteen
 # keeps every real address short, and Python's own int() rejects more than 4,300 digits.
@@ -209,7 +222,7 @@ class CalendarItem:
         """Where the record sits, kept apart: an area's own name may contain " · "."""
         if self.task is not None:
             link = next(iter(self.task.links.all()), None)
-            return (f"{link.target}",) if link is not None else ()
+            return (link_label(link),) if link is not None else ()
         if self.event is None:
             return ()
         planting = self.event.planting
@@ -269,6 +282,11 @@ class CalendarItem:
     def overview_element_id(self):
         """The overview row's own id, so one label can be linked from two places."""
         return f"calendar-overview-item-{self.item_param}"
+
+    @property
+    def todo_element_id(self):
+        """The to-do row's own id, for the second side-column list."""
+        return f"calendar-todo-item-{self.item_param}"
 
     @property
     def entry_note(self):
@@ -354,20 +372,27 @@ def task_queryset(*, area=None, crop=None, variety=None, planting=None):
     if area is not None:
         area_ids = _area_ids(area)
         tasks = tasks.filter(
-            Q(links__area_id__in=area_ids) | Q(links__planting__area_id__in=area_ids)
+            Q(links__area_id__in=area_ids)
+            | Q(links__planting__area_id__in=area_ids)
+            | Q(links__event__planting__area_id__in=area_ids)
         )
     if crop is not None:
         tasks = tasks.filter(
             Q(links__crop_id=crop.pk)
             | Q(links__variety__crop_id=crop.pk)
             | Q(links__planting__crop_id=crop.pk)
+            | Q(links__event__planting__crop_id=crop.pk)
         )
     if variety is not None:
         tasks = tasks.filter(
-            Q(links__variety_id=variety.pk) | Q(links__planting__variety_id=variety.pk)
+            Q(links__variety_id=variety.pk)
+            | Q(links__planting__variety_id=variety.pk)
+            | Q(links__event__planting__variety_id=variety.pk)
         )
     if planting is not None:
-        tasks = tasks.filter(links__planting_id=planting.pk)
+        tasks = tasks.filter(
+            Q(links__planting_id=planting.pk) | Q(links__event__planting_id=planting.pk)
+        )
     return tasks.distinct()
 
 
@@ -518,17 +543,27 @@ def weekday_names():
     return [date_format(base + timedelta(days=offset), "D") for offset in range(7)]
 
 
+def _return_focus(item, address_from):
+    """The row that opened the panel, so closing it returns there."""
+    if address_from == "overview":
+        return item.overview_element_id
+    if address_from == "todo":
+        return item.todo_element_id
+    return item.element_id
+
+
 def _panel(items, unfiltered, address=None, day=None, address_from=None):
     """One opened item outranks one opened day, and both are rendered server-side.
 
-    A link names the labels of the surface it was read on: an overview row lists the
+    A link names the labels of the surface it was read on: a side-column row lists the
     unfiltered month, so it resolves there even when the filters would have shown that
     record differently or not at all, while the grid's own link resolves against the
     filtered labels first. Both fall back to the other list rather than appearing to
     show nothing.
     """
     if address is not None:
-        sources = (unfiltered, items) if address_from == "overview" else (items, unfiltered)
+        from_side_column = address_from in SIDE_COLUMNS
+        sources = (unfiltered, items) if from_side_column else (items, unfiltered)
         item = None
         for source in sources:
             item = find_item(source, *address)
@@ -536,14 +571,14 @@ def _panel(items, unfiltered, address=None, day=None, address_from=None):
                 break
         if item is None:
             return None
-        opened_from_overview = address_from == "overview"
         return {
             "kind": "item",
             "item": item,
             "date_value": item.day,
             "date_label": date_format(item.day, "l j F Y"),
-            "return_focus": item.overview_element_id if opened_from_overview else item.element_id,
-            "overview_open": opened_from_overview,
+            "return_focus": _return_focus(item, address_from),
+            "overview_open": address_from == "overview",
+            "todo_open": address_from == "todo",
         }
     if day is not None:
         return {

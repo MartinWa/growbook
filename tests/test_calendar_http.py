@@ -292,14 +292,28 @@ def test_the_month_page_needs_no_per_item_queries(client, user, garden, django_a
     make_event(user, garden, actual=date(2026, 5, 12))
     for day in (3, 9, 20):
         make_entry(user, day=date(2026, 5, day), show_in_calendar=True)
+    planned = create_task(
+        actor=user,
+        planned_date=date(2026, 5, 14),
+        title="Synthetic planned work",
+        links=(("planting", garden.planting.pk),),
+    ).task
+    create_task(
+        actor=user,
+        planned_date=date(2026, 5, 15),
+        title="Synthetic area work",
+        links=(("area", garden.area.pk),),
+    )
     client.force_login(user)
     # Session, user, events, entries with their links and event rows, tasks with their
-    # links and one query per filter choice. An unfiltered month builds its labels once,
-    # and the side column and the panel's fallback reuse that same list, so the overview
-    # costs no query of its own and no row costs one.
-    with django_assert_num_queries(15):
+    # links, one query per filter choice, and one prefetch of the task links, which the
+    # grid pays whether or not the side column shows a task. An unfiltered month builds
+    # its labels once, and the overview, the panel's fallback and the to-do list all read
+    # that same list, so neither side-column panel adds a query of its own or per row.
+    with django_assert_num_queries(16):
         response = client.get(month_url())
     assert response.status_code == 200
+    assert planned.title.encode() in response.content
 
 
 def test_divergent_event_date_wins_on_the_page(client, user, garden):
@@ -762,6 +776,15 @@ def test_the_monthly_overview_title_follows_the_interface_language(client, user)
     assert "Månadsöversikt" in client.get(month_url()).text
     client.cookies["django_language"] = "en"
     assert "Monthly overview" in client.get(month_url()).text
+
+
+def test_the_to_do_panel_sits_in_the_side_column_in_both_languages(client, user):
+    client.force_login(user)
+    aside = client.get(month_url()).text.split('<aside class="calendar-side">', 1)[1]
+    assert '<details class="calendar-todo">' in aside
+    assert "Att göra" in aside
+    client.cookies["django_language"] = "en"
+    assert "To do" in client.get(month_url()).text
 
 
 def test_the_overview_lists_a_completed_task_on_the_day_it_was_done(client, user):

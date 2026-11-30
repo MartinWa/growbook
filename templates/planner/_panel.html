@@ -14,7 +14,17 @@
       {% if panel.item.task_note %}<div class="calendar-panel-note">{{ panel.item.task_note|linebreaks }}</div>{% endif %}
       {% if panel.item.task %}
       {% if panel.item.task.completed_on %}<p class="calendar-panel-meta">{% blocktranslate with planned=panel.item.task_planned_date|date:'DATE_FORMAT' %}Planned for {{ planned }}{% endblocktranslate %}</p>{% endif %}
-      {% if panel.item.planned %}
+      {% if retry_form %}
+      <form class="calendar-panel-done" method="post" action="{% url 'planner:task-complete' panel.item.task.pk %}">
+        {% csrf_token %}
+        {{ retry_form.submission_key }}{{ retry_form.expected_updated_at }}
+        <input type="hidden" name="completed_on" value="{{ retry_form.completed_on.value|date:'Y-m-d' }}">
+        <p class="calendar-panel-meta">{% blocktranslate with day=retry_form.completed_on.value|date:'DATE_FORMAT' %}Finish this tick to write the record it did not reach. It keeps {{ day }}, the day the tick began with.{% endblocktranslate %}</p>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">{% translate 'Finish this tick' %}</button>
+        </div>
+      </form>
+      {% elif panel.item.planned %}
       <form class="calendar-panel-done" method="post" action="{% url 'planner:task-complete' panel.item.task.pk %}">
         {% csrf_token %}
         {{ panel.action_form.submission_key }}{{ panel.action_form.expected_updated_at }}

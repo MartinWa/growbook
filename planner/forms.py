@@ -3,13 +3,15 @@
 from uuid import uuid4
 
 from django import forms
+from django.db.models import Q
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 
 from core.forms import AreaPathChoiceField, VersionField, describe_fields
 from diary.forms import PlantingFilterField
 from garden.forms import clean_record_id
-from garden.models import Crop, GrowingArea, Planting, Variety
+from garden.models import Crop, GrowingArea, Planting, PlantingEvent, Variety
 from garden.queries import area_paths
 
 TYPE_CHOICES = (
@@ -23,23 +25,42 @@ LINK_GROUPS = (
     ("crop", _("Crops")),
     ("variety", _("Varieties")),
     ("planting", _("Plantings")),
+    ("event", _("Planned planting events")),
 )
 
 
 def link_choices(current=()):
-    """Grouped optional link targets, keeping an archived current link selectable."""
+    """Grouped optional link targets, keeping a current link selectable."""
     current_keys = set(current)
     areas = list(GrowingArea.objects.all())
     paths = area_paths(areas)
     crops = Crop.objects.all()
     varieties = Variety.objects.select_related("crop")
     plantings = Planting.objects.select_related("crop", "variety", "area")
+    # A dated event has nothing left to tick, so only an outstanding one is offered —
+    # and one this task already links, whatever its date, so editing keeps the link.
+    linked_events = [pk for field, pk in current_keys if field == "event"]
+    events = (
+        PlantingEvent.objects.filter(Q(actual_date__isnull=True) | Q(pk__in=linked_events))
+        .select_related("planting__crop", "planting__variety", "planting__area")
+        .order_by("planned_date", "id")
+    )
 
     def kept(field, record):
         return not record.is_archived or (field, record.pk) in current_keys
 
     def area_label(area):
         return paths.get(area.pk, area.name)
+
+    def event_label(event):
+        day = event.planned_date or event.actual_date
+        return " · ".join(
+            [
+                str(event.get_kind_display()),
+                date_format(day, "DATE_FORMAT"),
+                planting_label(event.planting),
+            ]
+        )
 
     def planting_label(planting):
         parts = [str(planting.crop)]
@@ -62,6 +83,7 @@ def link_choices(current=()):
         "planting": [
             (f"planting-{planting.pk}", planting_label(planting)) for planting in plantings
         ],
+        "event": [(f"event-{event.pk}", event_label(event)) for event in events],
     }
     return [(label, rows[field]) for field, label in LINK_GROUPS]
 
@@ -141,21 +163,21 @@ class CalendarFilterForm(forms.Form):
         }
 
 
-class TaskLinkField(forms.ChoiceField):
-    """Accept a well-formed address; the service checks the task's current state.
+class TaskLinkField(forms.MultipleChoiceField):
+    """Accept well-formed addresses; the service checks the task's current state.
 
-    A retry must reach its receipt even when the linked record was archived after
+    A retry must reach its receipt even when a linked record was archived after
     the first save, so the choices only guide the picker.
     """
 
     def validate(self, value):
         forms.Field.validate(self, value)
-        if value:
-            parse_link(value)
+        for address in value or ():
+            parse_link(address)
 
 
 class TaskForm(forms.Form):
-    """One planned task with optional text and at most one linked record."""
+    """One planned task with optional text and any number of linked records."""
 
     submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     expected_updated_at = VersionField(required=False)
@@ -174,17 +196,19 @@ class TaskForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
     )
-    link = TaskLinkField(label=_("Linked record"), required=False, choices=())
+    link = TaskLinkField(
+        label=_("Linked records"),
+        required=False,
+        choices=(),
+        help_text=_("Choose several records by selecting them together."),
+    )
 
-    def __init__(self, *args, current_link=None, **kwargs):
+    def __init__(self, *args, current_links=(), **kwargs):
         super().__init__(*args, **kwargs)
-        self.current_link = current_link or ()
-        if not self.is_bound and self.current_link:
-            self.initial["link"] = f"{self.current_link[0]}-{self.current_link[1]}"
-        self.fields["link"].choices = [
-            ("", _("No linked record")),
-            *link_choices({self.current_link} if self.current_link else ()),
-        ]
+        self.current_links = {link for link in current_links if link}
+        if not self.is_bound and self.current_links:
+            self.initial["link"] = [f"{field}-{pk}" for field, pk in sorted(self.current_links)]
+        self.fields["link"].choices = link_choices(self.current_links)
         describe_fields(self)
 
     def clean(self):
@@ -195,8 +219,9 @@ class TaskForm(forms.Form):
 
     @property
     def links(self):
-        link = parse_link(self.cleaned_data.get("link"))
-        return (link,) if link else ()
+        return tuple(
+            parse_link(address) for address in self.cleaned_data.get("link") or () if address
+        )
 
 
 class TaskActionForm(forms.Form):

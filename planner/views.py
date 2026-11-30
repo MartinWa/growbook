@@ -1,6 +1,7 @@
 """Calendar views: the read-only month and planned tasks."""
 
 from datetime import date
+from uuid import UUID
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -9,6 +10,8 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.http import urlencode
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -22,6 +25,7 @@ from .models import PlannedTask
 RESULTS_ID = "calendar-results"
 FILTER_FIELDS = ("type", "area", "crop", "variety", "planting")
 CHIP_LIMIT = 40
+RETRY_FIELDS = ("retry", "retry_task", "retry_version", "retry_date")
 
 
 def _trim(value):
@@ -58,6 +62,42 @@ def _active_filters(request, form, year, month):
     return chips
 
 
+def _retry_form(request, task):
+    """The unfinished tick of the task shown, so it can be finished as it began.
+
+    A tick that stops partway must resume with the submission key and record version it
+    started with, and with the day it was given, rather than with a fresh key or today. The
+    offer names its own task: the address may open another one, and that task's panel keeps
+    its ordinary actions.
+    """
+    if task is None or request.GET.get("retry_task") != str(task.pk):
+        return None
+    try:
+        key = UUID(request.GET["retry"])
+        version = parse_datetime(request.GET["retry_version"])
+        day = date.fromisoformat(request.GET["retry_date"])
+    except AttributeError, KeyError, TypeError, ValueError:
+        return None
+    if version is None:
+        return None
+    return TaskActionForm(
+        initial={"submission_key": key, "expected_updated_at": version, "completed_on": day}
+    )
+
+
+def _calendar_query(query):
+    """The month's own address, without the parameters of one unfinished tick.
+
+    The retry parameters describe a single submission. Leaving them in the address would
+    carry them into the close link, the month navigation and every item link, where they
+    would offer another task's tick to whoever opened it.
+    """
+    clean = query.copy()
+    for key in RETRY_FIELDS:
+        clean.pop(key, None)
+    return clean
+
+
 def _month_url(day):
     return reverse("planner:month", args=[day.year, day.month])
 
@@ -65,6 +105,27 @@ def _month_url(day):
 def _task_url(task):
     """The month the task is shown in, with the task opened."""
     return f"{_month_url(task.display_day)}?item=task-{task.pk}"
+
+
+def _todo_items(items):
+    """The month's planned tasks as the to-do panel's rows.
+
+    The rows come from the labels the month already loaded, so the panel costs no query
+    of its own; a completed task is left out, as a tick is the one thing it asked for.
+    """
+    rows = []
+    for item in items:
+        task = item.task
+        if task is None or task.is_done:
+            continue
+        rows.append(
+            {
+                "item": item,
+                "form": TaskActionForm(initial={"expected_updated_at": task.updated_at}),
+                "links": [queries.link_label(link) for link in task.links.all()],
+            }
+        )
+    return rows
 
 
 def _month_page(request, year, month):
@@ -94,10 +155,17 @@ def _month_page(request, year, month):
         day=day,
         # A side-column row names the surface it was read on, so its link resolves
         # against the labels that row listed rather than the filtered grid's.
-        address_from="overview" if request.GET.get("from") == "overview" else None,
+        address_from=(
+            request.GET.get("from") if request.GET.get("from") in queries.SIDE_COLUMNS else None
+        ),
     )
     if address is not None and context["panel"] is None:
         raise Http404
+    panel_item = (context["panel"] or {}).get("item")
+    retry_form = _retry_form(request, panel_item.task if panel_item is not None else None)
+    # Read the tick before dropping it from the address, so no link the page renders
+    # carries it to another task or to the next month.
+    request.GET = _calendar_query(request.GET)
     close_query = request.GET.copy()
     for key in ("item", "day", "from"):
         close_query.pop(key, None)
@@ -120,6 +188,8 @@ def _month_page(request, year, month):
             "results_id": RESULTS_ID,
             "clear_filters_url": reverse("planner:month", args=[year, month]),
             "active_filters": _active_filters(request, form, year, month),
+            "retry_form": retry_form,
+            "todo_items": _todo_items(context["overview_items"]),
             "new_task_url": (
                 f"{reverse('planner:task-new', args=[year, month])}"
                 f"?date={context['new_task_date'].isoformat()}"
@@ -141,7 +211,7 @@ def _month_page(request, year, month):
 def current_month(request):
     today = timezone.localdate()
     url = reverse("planner:month", args=[today.year, today.month])
-    query = request.GET.copy()
+    query = _calendar_query(request.GET)
     for key in ("item", "day", "from"):
         query.pop(key, None)
     if query:
@@ -159,10 +229,10 @@ def _valid_month(year, month):
         raise Http404
 
 
-def _task_initial(record=None, *, planned_date=None, title="", note="", link=()):
+def _task_initial(record=None, *, planned_date=None, title="", note="", links=()):
     initial = {"planned_date": planned_date, "title": title, "note": note}
-    if link:
-        initial["link"] = f"{link[0]}-{link[1]}"
+    if links:
+        initial["link"] = [f"{field}-{pk}" for field, pk in links]
     if record is not None:
         initial.update(
             {
@@ -176,13 +246,16 @@ def _task_initial(record=None, *, planned_date=None, title="", note="", link=())
 
 
 def _link_address(link):
-    """A task or diary link in the task form's address format."""
+    """A task or diary link in the task form's address format, or nothing when it has none."""
     if link is None:
         return ()
     return next(
-        (field, getattr(link, f"{field}_id"))
-        for field in ("area", "crop", "variety", "planting")
-        if getattr(link, f"{field}_id") is not None
+        (
+            (field, getattr(link, f"{field}_id"))
+            for field in ("area", "crop", "variety", "planting", "event")
+            if getattr(link, f"{field}_id", None) is not None
+        ),
+        (),
     )
 
 
@@ -193,7 +266,16 @@ def _source_task_values(item, year, month):
     if item.task is not None:
         title = item.task.title
         note = item.task.note
-        first = next(iter(item.task.links.all()), None)
+        # A recorded event belongs to the year that recorded it, so a copy does not carry
+        # that link forward; an outstanding one may still be the work this task is for.
+        first = next(
+            (
+                candidate
+                for candidate in item.task.links.all()
+                if candidate.event_id is None or candidate.event.actual_date is None
+            ),
+            None,
+        )
         link = _link_address(first)
     elif item.event is not None:
         planting = item.event.planting
@@ -210,7 +292,12 @@ def _source_task_values(item, year, month):
         if first is None and len(entry_links) == 1:
             first = entry_links[0]
         link = _link_address(first)
-    return _task_initial(planned_date=date(year, month, day), title=title, note=note, link=link)
+    return _task_initial(
+        planned_date=date(year, month, day),
+        title=title,
+        note=note,
+        links=(link,) if link else (),
+    )
 
 
 def _requested_date(request, year, month):
@@ -232,7 +319,7 @@ def task_new(request, year, month):
     _valid_month(year, month)
     planned_date = _requested_date(request, year, month)
     initial = {"planned_date": planned_date}
-    current_link = ()
+    current_links = ()
     if request.method != "POST" and request.GET.get("from"):
         address = queries.parse_item(request.GET["from"])
         if address is None:
@@ -241,12 +328,11 @@ def task_new(request, year, month):
         if item is None:
             raise Http404
         initial = _source_task_values(item, year, month)
-        if initial.get("link"):
-            current_link = parse_link(initial["link"])
+        current_links = tuple(parse_link(value) for value in initial.get("link") or ())
     form = TaskForm(
         request.POST if request.method == "POST" else None,
         initial=initial,
-        current_link=current_link,
+        current_links=current_links,
     )
     context = {
         "title": _("New task"),
@@ -311,12 +397,11 @@ def _task_write(request, form, context, *, record):
 @require_http_methods(["GET", "POST"])
 def task_edit(request, pk):
     record = get_object_or_404(PlannedTask, pk=pk)
-    first = next(iter(record.links.all()), None)
-    current_link = _link_address(first)
+    current_links = tuple(_link_address(link) for link in record.links.all())
     form = TaskForm(
         request.POST if request.method == "POST" else None,
         initial=_task_initial(record),
-        current_link=current_link,
+        current_links=current_links,
     )
     context = {
         "title": _("Edit task"),
@@ -335,18 +420,27 @@ def _action(request, pk, *, complete):
     if not valid_post(request, form):
         messages.error(request, _("The task was not changed. Reload the calendar and try again."))
         return redirect(_month_url(record.display_day))
+    # The day this submission was given, so a retry can keep it instead of defaulting to today.
+    day = form.cleaned_data.get("completed_on") or timezone.localdate()
     try:
         if complete:
-            result = services.complete_task(
+            result = services.tick_task(
                 actor=request.user,
                 pk=record.pk,
-                completed_on=form.cleaned_data.get("completed_on") or timezone.localdate(),
+                completed_on=day,
                 submission_key=form.cleaned_data["submission_key"],
                 expected_updated_at=form.cleaned_data["expected_updated_at"],
             )
             messages.success(
                 request, _("Task already done.") if result.replayed else _("Task done.")
             )
+            for outcome in result.outcomes:
+                if outcome.failed:
+                    messages.warning(request, outcome.message)
+                elif outcome.written:
+                    messages.success(request, outcome.message)
+                else:
+                    messages.info(request, outcome.message)
         else:
             result = services.reopen_task(
                 actor=request.user,
@@ -361,11 +455,31 @@ def _action(request, pk, *, complete):
         messages.error(request, " ".join(exc.messages))
         return redirect(_month_url(record.display_day))
     except OperationalError:
+        fresh = PlannedTask.objects.filter(pk=record.pk).first() or record
+        if complete:
+            # The tick stopped partway. Its panel offers the same submission again, carrying
+            # the key, version and day it began with, so finishing it keeps that day.
+            messages.error(
+                request,
+                _(
+                    "The tick did not finish, so a linked record may still be missing. Finish "
+                    "it below to keep the day it began with."
+                ),
+            )
+            retry = urlencode(
+                {
+                    "retry": form.cleaned_data["submission_key"],
+                    "retry_task": record.pk,
+                    "retry_version": form.cleaned_data["expected_updated_at"].isoformat(),
+                    "retry_date": day.isoformat(),
+                }
+            )
+            return redirect(f"{_task_url(fresh)}&{retry}")
         messages.error(
             request,
             _("The change could not be completed. Reload the calendar and try again."),
         )
-        return redirect(_month_url(record.display_day))
+        return redirect(_month_url(fresh.display_day))
     return redirect(_task_url(result.task))
 
 

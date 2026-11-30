@@ -4,13 +4,28 @@ from datetime import date
 
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, OperationalError, transaction
 from django.utils import translation
 
 from core import receipts
-from garden.services import create_area, create_crop, create_planting, create_planting_event
+from core.writes import validated_write
+from garden.models import PlantingCycle, PlantingEvent
+from garden.services import (
+    create_area,
+    create_crop,
+    create_planting,
+    create_planting_event,
+    create_variety,
+)
 from planner import services
 from planner.models import PlannedTask, PlannerSubmission, TaskLink
-from planner.queries import month_context, month_items, previous_year_items, task_label
+from planner.queries import (
+    link_label,
+    month_context,
+    month_items,
+    previous_year_items,
+    task_label,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -313,3 +328,434 @@ def test_a_date_outside_the_calendar_year_range_is_rejected(user):
             completed_on=date(1999, 5, 10),
             expected_updated_at=task.updated_at,
         )
+
+
+def test_a_task_can_link_several_records_and_an_event_is_one_of_them(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(
+        user,
+        links=(
+            ("area", garden["child"].pk),
+            ("planting", garden["planting"].pk),
+            ("event", event.pk),
+        ),
+    )
+    addresses = {
+        (field, getattr(link, f"{field}_id"))
+        for link in task.links.all()
+        for field in ("area", "crop", "variety", "planting", "event")
+        if getattr(link, f"{field}_id") is not None
+    }
+    assert addresses == {
+        ("area", garden["child"].pk),
+        ("planting", garden["planting"].pk),
+        ("event", event.pk),
+    }
+    assert [item.task for item in month_items(2026, 5) if item.task is not None] == [task]
+
+
+def test_an_event_link_is_named_by_its_kind_and_day(user, garden):
+    event = create_planting_event(
+        actor=user,
+        planting=garden["planting"],
+        kind="harvest_start",
+        planned_date=date(2026, 5, 12),
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    assert link_label(task.links.get()) == "Harvest start · May 12, 2026"
+    assert month_items(2026, 5)[0].context == "Harvest start · May 12, 2026"
+
+
+def test_an_event_link_names_exactly_one_target(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    with pytest.raises(ValidationError, match="only be linked once"):
+        services.edit_task(
+            actor=user,
+            pk=task.pk,
+            planned_date=date(2026, 5, 10),
+            title="Synthetic task",
+            links=(("event", event.pk), ("event", event.pk)),
+            expected_updated_at=task.updated_at,
+        )
+    # The row itself keeps the rule every other target kind already had. A second event,
+    # unused by this task, is what proves the exactly-one rule rather than the per-target
+    # uniqueness that would also reject the insert.
+    spare = create_planting_event(
+        actor=user, planting=garden["planting"], kind="transplant", planned_date=date(2026, 5, 13)
+    ).record
+    with (
+        pytest.raises(IntegrityError, match="task_link_exactly_one_target"),
+        transaction.atomic(),
+        validated_write(),
+    ):
+        TaskLink(task=task, event=spare, crop=garden["crop"]).save()
+
+
+def tick(user, task, day=date(2026, 5, 15)):
+    return services.tick_task(
+        actor=user, pk=task.pk, completed_on=day, expected_updated_at=task.updated_at
+    )
+
+
+def test_ticking_a_plain_task_completes_only_the_task(user):
+    task = make_task(user)
+    result = tick(user, task)
+    assert result.replayed is False and result.outcomes == ()
+    task.refresh_from_db()
+    assert task.completed_on == date(2026, 5, 15)
+    assert PlannerSubmission.objects.get(kind="tick").task_id == task.pk
+
+
+def test_ticking_a_planting_link_starts_its_cycle_on_the_completion_day(user, garden):
+    task = make_task(user, links=(("planting", garden["planting"].pk),))
+    result = tick(user, task)
+    cycle = PlantingCycle.objects.get(pk=garden["planting"].cycle_id)
+    assert (cycle.status, cycle.started_on) == (PlantingCycle.Status.ONGOING, date(2026, 5, 15))
+    assert [(outcome.written, outcome.failed) for outcome in result.outcomes] == [(True, False)]
+    assert "cycle started" in result.outcomes[0].message
+
+
+def test_ticking_an_event_link_dates_the_event_without_creating_another(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    result = tick(user, task)
+    event.refresh_from_db()
+    assert event.actual_date == date(2026, 5, 15)
+    assert PlantingEvent.objects.filter(planting=garden["planting"]).count() == 1
+    assert result.outcomes[0].written
+    assert "event dated" in result.outcomes[0].message
+
+
+def test_ticking_a_planting_and_its_own_event_leaves_the_event_alone(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("planting", garden["planting"].pk), ("event", event.pk)))
+    result = tick(user, task)
+    event.refresh_from_db()
+    cycle = PlantingCycle.objects.get(pk=garden["planting"].cycle_id)
+    assert event.actual_date is None
+    assert cycle.status == PlantingCycle.Status.ONGOING
+    assert [outcome.written for outcome in result.outcomes] == [True, False]
+    assert "left as it is" in result.outcomes[1].message
+
+
+def test_ticking_reports_a_context_link_as_unchanged(user, garden):
+    task = make_task(user, links=(("area", garden["child"].pk),))
+    result = tick(user, task)
+    assert result.outcomes[0].written is False and result.outcomes[0].failed is False
+    assert "unchanged" in result.outcomes[0].message
+
+
+def test_ticking_a_cycle_that_already_started_says_so(user, garden):
+    task = make_task(user, links=(("planting", garden["planting"].pk),))
+    tick(user, task)
+    second = make_task(user, links=(("planting", garden["planting"].pk),))
+    result = tick(user, second)
+    cycle = PlantingCycle.objects.get(pk=garden["planting"].cycle_id)
+    assert cycle.started_on == date(2026, 5, 15)
+    assert result.outcomes[0].written is False
+    # The cycle already carries this completion day, which is the true statement to make.
+    assert "already records May 15, 2026" in result.outcomes[0].message
+
+
+def test_a_link_that_fails_names_the_links_the_tick_already_wrote(user, garden, monkeypatch):
+    other_crop = create_crop(actor=user, name="Synthetic bean").record
+    other = create_planting(actor=user, crop=other_crop, start_year=2026).record
+    task = make_task(user, links=(("planting", garden["planting"].pk), ("planting", other.pk)))
+    real = services.write_cycle_transition
+
+    def refuse_one(pk, version, action, day, **kwargs):
+        # Only the second cycle fails, so the tick has one record written by then.
+        if pk == other.cycle_id:
+            raise ValidationError("The cycle changed while the tick ran.")
+        return real(pk, version, action, day, **kwargs)
+
+    monkeypatch.setattr(services, "write_cycle_transition", refuse_one)
+    result = tick(user, task)
+    task.refresh_from_db()
+    assert task.completed_on == date(2026, 5, 15)
+    first, second = result.outcomes
+    assert (first.written, first.failed) == (True, False)
+    assert (second.written, second.failed) == (False, True)
+    assert "The cycle changed while the tick ran." in second.message
+    assert "Recorded before this: Synthetic batch." in second.message
+    assert PlantingCycle.objects.get(pk=other.cycle_id).status == PlantingCycle.Status.PLANNED
+
+
+def test_reopening_a_ticked_task_keeps_the_cycle_start_and_the_event_date(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    tick(user, task)
+    task.refresh_from_db()
+    services.reopen_task(actor=user, pk=task.pk, expected_updated_at=task.updated_at)
+    task.refresh_from_db()
+    event.refresh_from_db()
+    assert task.completed_on is None
+    assert event.actual_date == date(2026, 5, 15)
+
+
+def test_a_retried_tick_replays_its_receipt_and_writes_nothing_twice(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    key = receipts.submission_key(None)
+    values = {
+        "actor": user,
+        "pk": task.pk,
+        "completed_on": date(2026, 5, 15),
+        "submission_key": key,
+        "expected_updated_at": task.updated_at,
+    }
+    first = services.tick_task(**values)
+    replay = services.tick_task(**values)
+    assert first.replayed is False and replay.replayed is True
+    assert PlannerSubmission.objects.filter(kind="tick").count() == 1
+    assert PlantingEvent.objects.filter(planting=garden["planting"]).count() == 1
+
+
+def test_a_second_tick_keeps_the_event_date_it_found(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    first = make_task(user, title="Synthetic first", links=(("event", event.pk),))
+    tick(user, first, day=date(2026, 5, 15))
+    # A second task may link the same event, so the tick must not rewrite what it found.
+    second = make_task(user, title="Synthetic second", links=(("event", event.pk),))
+    result = tick(user, second, day=date(2026, 5, 20))
+    event.refresh_from_db()
+    assert event.actual_date == date(2026, 5, 15)
+    assert not result.outcomes[0].written and not result.outcomes[0].failed
+    assert "already recorded on May 15, 2026" in result.outcomes[0].message
+
+
+def test_ticking_a_planting_leaves_an_event_on_another_batch_member_alone(user, garden):
+    # A batch holds one planting per variety, so the second member needs its own.
+    sibling = create_planting(
+        actor=user,
+        crop=garden["crop"],
+        variety=create_variety(
+            actor=user, crop=garden["crop"], name="Synthetic second variety"
+        ).record,
+        start_year=2026,
+        area=garden["child"],
+        batch_planting=garden["planting"].pk,
+        label="Synthetic batch two",
+    ).record
+    assert sibling.cycle_id == garden["planting"].cycle_id
+    event = create_planting_event(
+        actor=user, planting=sibling, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("planting", garden["planting"].pk), ("event", event.pk)))
+    result = tick(user, task)
+    event.refresh_from_db()
+    # The cycle records the completion once, whichever member of the batch the event is on.
+    assert event.actual_date is None
+    assert "starts the cycle" in result.outcomes[1].message
+
+
+def test_an_interrupted_tick_resumes_with_the_same_submission_key(user, garden, monkeypatch):
+    events = [
+        create_planting_event(
+            actor=user,
+            planting=garden["planting"],
+            kind=kind,
+            planned_date=date(2026, 5, day),
+        ).record
+        for kind, day in (("sowing", 12), ("transplant", 13))
+    ]
+    task = make_task(user, links=(("event", events[0].pk), ("event", events[1].pk)))
+    key = receipts.submission_key(None)
+    rendered_version = task.updated_at
+    interrupted = {"raised": False}
+    real = services._tick_link
+
+    def fail_once(**kwargs):
+        if not interrupted["raised"]:
+            interrupted["raised"] = True
+            raise OperationalError("synthetic interruption")
+        return real(**kwargs)
+
+    monkeypatch.setattr(services, "_tick_link", fail_once)
+    with pytest.raises(OperationalError):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    task.refresh_from_db()
+    assert task.completed_on == date(2026, 5, 15)
+    assert not PlannerSubmission.objects.filter(key=key).exists()
+
+    # The same submission resumes instead of failing the version check on a completed task,
+    # sending the version the form was rendered with rather than a refreshed one.
+    monkeypatch.setattr(services, "_tick_link", real)
+    result = services.tick_task(
+        actor=user,
+        pk=task.pk,
+        completed_on=date(2026, 5, 15),
+        submission_key=key,
+        expected_updated_at=rendered_version,
+    )
+    for event in events:
+        event.refresh_from_db()
+        assert event.actual_date == date(2026, 5, 15)
+    assert [outcome.written for outcome in result.outcomes] == [True, True]
+    assert PlannerSubmission.objects.filter(key=key, kind="tick").count() == 1
+
+
+def test_a_filter_follows_a_task_through_its_event_link(user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, title="Synthetic event work", links=(("event", event.pk),))
+    planting = garden["planting"]
+    for filters in (
+        {"planting": planting},
+        {"crop": garden["crop"]},
+        {"area": garden["child"]},
+    ):
+        items = month_items(2026, 5, **filters)
+        assert any(item.task is not None and item.task.pk == task.pk for item in items), filters
+
+
+def test_a_reused_key_with_another_day_is_a_conflict_not_a_resumption(user, garden, monkeypatch):
+    event = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    key = receipts.submission_key(None)
+    rendered_version = task.updated_at
+    real = services._tick_link
+
+    def fail_once(**kwargs):
+        raise OperationalError("synthetic interruption")
+
+    monkeypatch.setattr(services, "_tick_link", fail_once)
+    with pytest.raises(OperationalError):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    # Same key, other content: the completion receipt does not match, so this is a conflict
+    # and the linked record stays untouched.
+    monkeypatch.setattr(services, "_tick_link", real)
+    with pytest.raises(services.PlannerConflict, match="changed while the form was open"):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 16),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    event.refresh_from_db()
+    assert event.actual_date is None
+
+
+def test_an_event_is_dated_when_the_cycle_was_already_ongoing(user, garden):
+    planting = create_planting(
+        actor=user,
+        crop=garden["crop"],
+        start_year=2026,
+        area=garden["child"],
+        label="Synthetic started batch",
+        status=PlantingCycle.Status.ONGOING,
+        started_on=date(2026, 5, 1),
+    ).record
+    event = create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("planting", planting.pk), ("event", event.pk)))
+    result = tick(user, task)
+    event.refresh_from_db()
+    # The tick started nothing, so the event is the only record that can carry the completion.
+    assert event.actual_date == date(2026, 5, 15)
+    assert "already Ongoing, so nothing was recorded" in result.outcomes[0].message
+    assert result.outcomes[1].written
+
+
+def test_an_event_is_dated_when_only_it_is_linked_and_its_cycle_started_today(user, garden):
+    planting = create_planting(
+        actor=user,
+        crop=garden["crop"],
+        start_year=2026,
+        area=garden["child"],
+        label="Synthetic started batch",
+        status=PlantingCycle.Status.ONGOING,
+        started_on=date(2026, 5, 15),
+    ).record
+    event = create_planting_event(
+        actor=user, planting=planting, kind="transplant", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    result = tick(user, task)
+    event.refresh_from_db()
+    # The task links no planting, so nothing else can carry this completion.
+    assert result.outcomes[0].written, result.outcomes[0].message
+    assert event.actual_date == date(2026, 5, 15)
+
+
+def test_a_resumed_tick_is_rejected_when_the_task_changed_after_it_was_completed(
+    user, garden, monkeypatch
+):
+    recorded = create_planting_event(
+        actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = make_task(user, links=(("event", recorded.pk),))
+    key = receipts.submission_key(None)
+    rendered_version = task.updated_at
+    real = services._tick_link
+
+    def fail_once(**kwargs):
+        raise OperationalError("synthetic interruption")
+
+    monkeypatch.setattr(services, "_tick_link", fail_once)
+    with pytest.raises(OperationalError):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    # The links are edited before the retry, so the old completion day would land on a record
+    # this submission never named.
+    added = create_planting_event(
+        actor=user, planting=garden["planting"], kind="transplant", planned_date=date(2026, 5, 13)
+    ).record
+    changed = PlannedTask.objects.get(pk=task.pk)
+    services.edit_task(
+        actor=user,
+        pk=task.pk,
+        planned_date=changed.planned_date,
+        title=changed.title,
+        links=(("event", recorded.pk), ("event", added.pk)),
+        expected_updated_at=changed.updated_at,
+    )
+    monkeypatch.setattr(services, "_tick_link", real)
+    with pytest.raises(services.PlannerConflict, match="changed after it was completed"):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=rendered_version,
+        )
+    for event in (recorded, added):
+        event.refresh_from_db()
+        assert event.actual_date is None
