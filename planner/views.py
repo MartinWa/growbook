@@ -25,6 +25,7 @@ from .models import PlannedTask
 RESULTS_ID = "calendar-results"
 FILTER_FIELDS = ("type", "area", "crop", "variety", "planting")
 CHIP_LIMIT = 40
+RETRY_FIELDS = ("retry", "retry_task", "retry_version", "retry_date")
 
 
 def _trim(value):
@@ -61,25 +62,40 @@ def _active_filters(request, form, year, month):
     return chips
 
 
-def _retry_form(request):
-    """The unfinished tick an address carries, so it can be finished as it began.
+def _retry_form(request, task):
+    """The unfinished tick of the task shown, so it can be finished as it began.
 
     A tick that stops partway must resume with the submission key and record version it
-    started with, and with the day it was given, rather than with a fresh key or today.
+    started with, and with the day it was given, rather than with a fresh key or today. The
+    offer names its own task: the address may open another one, and that task's panel keeps
+    its ordinary actions.
     """
-    if not request.GET.get("retry"):
+    if task is None or request.GET.get("retry_task") != str(task.pk):
         return None
     try:
         key = UUID(request.GET["retry"])
-        version = parse_datetime(request.GET.get("retry_version", ""))
-        day = date.fromisoformat(request.GET.get("retry_date", ""))
-    except AttributeError, TypeError, ValueError:
+        version = parse_datetime(request.GET["retry_version"])
+        day = date.fromisoformat(request.GET["retry_date"])
+    except AttributeError, KeyError, TypeError, ValueError:
         return None
     if version is None:
         return None
     return TaskActionForm(
         initial={"submission_key": key, "expected_updated_at": version, "completed_on": day}
     )
+
+
+def _calendar_query(query):
+    """The month's own address, without the parameters of one unfinished tick.
+
+    The retry parameters describe a single submission. Leaving them in the address would
+    carry them into the close link, the month navigation and every item link, where they
+    would offer another task's tick to whoever opened it.
+    """
+    clean = query.copy()
+    for key in RETRY_FIELDS:
+        clean.pop(key, None)
+    return clean
 
 
 def _month_url(day):
@@ -145,6 +161,11 @@ def _month_page(request, year, month):
     )
     if address is not None and context["panel"] is None:
         raise Http404
+    panel_item = (context["panel"] or {}).get("item")
+    retry_form = _retry_form(request, panel_item.task if panel_item is not None else None)
+    # Read the tick before dropping it from the address, so no link the page renders
+    # carries it to another task or to the next month.
+    request.GET = _calendar_query(request.GET)
     close_query = request.GET.copy()
     for key in ("item", "day", "from"):
         close_query.pop(key, None)
@@ -167,7 +188,7 @@ def _month_page(request, year, month):
             "results_id": RESULTS_ID,
             "clear_filters_url": reverse("planner:month", args=[year, month]),
             "active_filters": _active_filters(request, form, year, month),
-            "retry_form": _retry_form(request),
+            "retry_form": retry_form,
             "todo_items": _todo_items(context["overview_items"]),
             "new_task_url": (
                 f"{reverse('planner:task-new', args=[year, month])}"
@@ -190,7 +211,7 @@ def _month_page(request, year, month):
 def current_month(request):
     today = timezone.localdate()
     url = reverse("planner:month", args=[today.year, today.month])
-    query = request.GET.copy()
+    query = _calendar_query(request.GET)
     for key in ("item", "day", "from"):
         query.pop(key, None)
     if query:
@@ -448,6 +469,7 @@ def _action(request, pk, *, complete):
             retry = urlencode(
                 {
                     "retry": form.cleaned_data["submission_key"],
+                    "retry_task": record.pk,
                     "retry_version": form.cleaned_data["expected_updated_at"].isoformat(),
                     "retry_date": day.isoformat(),
                 }

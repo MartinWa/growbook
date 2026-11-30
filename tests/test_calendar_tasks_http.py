@@ -645,6 +645,7 @@ def test_a_tick_that_stops_partway_is_finished_with_the_day_it_began(
     )
     carried = parse_qs(urlparse(response.url).query)
     assert carried["retry"] == [str(key)]
+    assert carried["retry_task"] == [str(task.pk)]
     assert carried["retry_version"] == [task.updated_at.isoformat()]
     assert carried["retry_date"] == ["2026-05-12"]
     page = client.get(response.url)
@@ -655,6 +656,18 @@ def test_a_tick_that_stops_partway_is_finished_with_the_day_it_began(
     # The day is carried in the form the panel renders, not only in the form object.
     assert 'name="completed_on" value="2026-05-12"' in page.text
     assert "Finish this tick" in page.text
+    # The offer belongs to the task that stopped: no calendar link carries it onward.
+    assert "retry=" not in page.context["panel"]["close_url"]
+    rows = re.findall(r'class="calendar-item-title"[^>]*href="([^"]+)"', page.text)
+    assert rows
+    assert not [link for link in rows if "retry=" in link]
+    other = services.create_task(
+        actor=user, planned_date=date(2026, 5, 11), title="Synthetic other work"
+    ).task
+    elsewhere = client.get(response.url.replace(f"item=task-{task.pk}", f"item=task-{other.pk}"))
+    assert elsewhere.context["retry_form"] is None
+    assert "Finish this tick" not in elsewhere.text
+    assert "Mark done" in elsewhere.text
     finished = client.post(
         reverse("planner:task-complete", args=[task.pk]),
         {
