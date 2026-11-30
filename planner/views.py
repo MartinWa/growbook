@@ -67,6 +67,27 @@ def _task_url(task):
     return f"{_month_url(task.display_day)}?item=task-{task.pk}"
 
 
+def _todo_items(items):
+    """The month's planned tasks as the to-do panel's rows.
+
+    The rows come from the labels the month already loaded, so the panel costs no query
+    of its own; a completed task is left out, as a tick is the one thing it asked for.
+    """
+    rows = []
+    for item in items:
+        task = item.task
+        if task is None or task.is_done:
+            continue
+        rows.append(
+            {
+                "item": item,
+                "form": TaskActionForm(initial={"expected_updated_at": task.updated_at}),
+                "links": [queries.link_label(link) for link in task.links.all()],
+            }
+        )
+    return rows
+
+
 def _month_page(request, year, month):
     """The month page and its HTMX partial share this one context."""
     today = timezone.localdate()
@@ -94,7 +115,9 @@ def _month_page(request, year, month):
         day=day,
         # A side-column row names the surface it was read on, so its link resolves
         # against the labels that row listed rather than the filtered grid's.
-        address_from="overview" if request.GET.get("from") == "overview" else None,
+        address_from=(
+            request.GET.get("from") if request.GET.get("from") in queries.SIDE_COLUMNS else None
+        ),
     )
     if address is not None and context["panel"] is None:
         raise Http404
@@ -120,6 +143,7 @@ def _month_page(request, year, month):
             "results_id": RESULTS_ID,
             "clear_filters_url": reverse("planner:month", args=[year, month]),
             "active_filters": _active_filters(request, form, year, month),
+            "todo_items": _todo_items(context["overview_items"]),
             "new_task_url": (
                 f"{reverse('planner:task-new', args=[year, month])}"
                 f"?date={context['new_task_date'].isoformat()}"
@@ -159,10 +183,10 @@ def _valid_month(year, month):
         raise Http404
 
 
-def _task_initial(record=None, *, planned_date=None, title="", note="", link=()):
+def _task_initial(record=None, *, planned_date=None, title="", note="", links=()):
     initial = {"planned_date": planned_date, "title": title, "note": note}
-    if link:
-        initial["link"] = f"{link[0]}-{link[1]}"
+    if links:
+        initial["link"] = [f"{field}-{pk}" for field, pk in links]
     if record is not None:
         initial.update(
             {
@@ -176,13 +200,16 @@ def _task_initial(record=None, *, planned_date=None, title="", note="", link=())
 
 
 def _link_address(link):
-    """A task or diary link in the task form's address format."""
+    """A task or diary link in the task form's address format, or nothing when it has none."""
     if link is None:
         return ()
     return next(
-        (field, getattr(link, f"{field}_id"))
-        for field in ("area", "crop", "variety", "planting")
-        if getattr(link, f"{field}_id") is not None
+        (
+            (field, getattr(link, f"{field}_id"))
+            for field in ("area", "crop", "variety", "planting", "event")
+            if getattr(link, f"{field}_id", None) is not None
+        ),
+        (),
     )
 
 
@@ -210,7 +237,12 @@ def _source_task_values(item, year, month):
         if first is None and len(entry_links) == 1:
             first = entry_links[0]
         link = _link_address(first)
-    return _task_initial(planned_date=date(year, month, day), title=title, note=note, link=link)
+    return _task_initial(
+        planned_date=date(year, month, day),
+        title=title,
+        note=note,
+        links=(link,) if link else (),
+    )
 
 
 def _requested_date(request, year, month):
@@ -232,7 +264,7 @@ def task_new(request, year, month):
     _valid_month(year, month)
     planned_date = _requested_date(request, year, month)
     initial = {"planned_date": planned_date}
-    current_link = ()
+    current_links = ()
     if request.method != "POST" and request.GET.get("from"):
         address = queries.parse_item(request.GET["from"])
         if address is None:
@@ -241,12 +273,11 @@ def task_new(request, year, month):
         if item is None:
             raise Http404
         initial = _source_task_values(item, year, month)
-        if initial.get("link"):
-            current_link = parse_link(initial["link"])
+        current_links = tuple(parse_link(value) for value in initial.get("link") or ())
     form = TaskForm(
         request.POST if request.method == "POST" else None,
         initial=initial,
-        current_link=current_link,
+        current_links=current_links,
     )
     context = {
         "title": _("New task"),
@@ -311,12 +342,11 @@ def _task_write(request, form, context, *, record):
 @require_http_methods(["GET", "POST"])
 def task_edit(request, pk):
     record = get_object_or_404(PlannedTask, pk=pk)
-    first = next(iter(record.links.all()), None)
-    current_link = _link_address(first)
+    current_links = tuple(_link_address(link) for link in record.links.all())
     form = TaskForm(
         request.POST if request.method == "POST" else None,
         initial=_task_initial(record),
-        current_link=current_link,
+        current_links=current_links,
     )
     context = {
         "title": _("Edit task"),
@@ -337,7 +367,7 @@ def _action(request, pk, *, complete):
         return redirect(_month_url(record.display_day))
     try:
         if complete:
-            result = services.complete_task(
+            result = services.tick_task(
                 actor=request.user,
                 pk=record.pk,
                 completed_on=form.cleaned_data.get("completed_on") or timezone.localdate(),
@@ -347,6 +377,13 @@ def _action(request, pk, *, complete):
             messages.success(
                 request, _("Task already done.") if result.replayed else _("Task done.")
             )
+            for outcome in result.outcomes:
+                if outcome.failed:
+                    messages.warning(request, outcome.message)
+                elif outcome.written:
+                    messages.success(request, outcome.message)
+                else:
+                    messages.info(request, outcome.message)
         else:
             result = services.reopen_task(
                 actor=request.user,

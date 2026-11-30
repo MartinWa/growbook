@@ -45,3 +45,30 @@ def test_simultaneous_same_key_task_retries_create_one_task(user):
     assert sorted(result.replayed for result in results) == [False, True]
     assert PlannedTask.objects.count() == 1
     assert PlannerSubmission.objects.filter(key=key).count() == 1
+
+
+def test_simultaneous_same_key_ticks_complete_one_task(user):
+    task = services.create_task(
+        actor=user, planned_date=date(2026, 5, 10), title="Concurrent tick"
+    ).task
+    key = uuid4()
+    start = threading.Barrier(2)
+
+    def tick():
+        start.wait(timeout=10)
+        return services.tick_task(
+            actor=User.objects.get(pk=user.pk),
+            pk=task.pk,
+            completed_on=date(2026, 5, 15),
+            submission_key=key,
+            expected_updated_at=task.updated_at,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = [
+            future.result(timeout=20)
+            for future in [executor.submit(worker, tick), executor.submit(worker, tick)]
+        ]
+    assert sorted(result.replayed for result in results) == [False, True]
+    assert PlannerSubmission.objects.filter(kind="tick").count() == 1
+    assert PlannedTask.objects.get(pk=task.pk).completed_on == date(2026, 5, 15)

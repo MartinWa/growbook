@@ -158,6 +158,39 @@ def test_the_month_stacks_on_a_narrow_screen(browser_endpoint, live_server, user
         expect(page.locator(".calendar-month-label")).to_be_visible()
 
 
+def test_the_to_do_panel_sits_beside_the_grid_and_ticks_a_task_on_a_phone(
+    browser_endpoint, live_server, user
+):
+    from planner import services
+
+    task = services.create_task(
+        actor=user, planned_date=date(2026, 5, 12), title="Synthetic phone task"
+    ).task
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        grid = page.locator(".calendar-main").bounding_box()
+        todo = page.locator("details.calendar-todo").bounding_box()
+        assert grid is not None and todo is not None
+        assert todo["x"] >= grid["x"] + grid["width"]
+    with browser_page(browser_endpoint, viewport={"width": 390, "height": 844}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        details = page.locator("details.calendar-todo")
+        expect(details).to_have_js_property("open", False)
+        details.locator("summary").click()
+        expect(page.locator(f"#calendar-todo-item-task-{task.pk}")).to_be_visible()
+        tick = page.locator("button.calendar-todo-check")
+        expect(tick).to_be_visible()
+        tick.click()
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+        panel = page.locator("dialog[data-calendar-panel]")
+        expect(panel).to_be_visible()
+        expect(panel).to_contain_text("Planned for May 12, 2026")
+        # A tick is final: the task leaves the planned list at once.
+        expect(page.locator(f"#calendar-todo-item-task-{task.pk}")).to_have_count(0)
+
+
 def test_the_control_row_holds_the_pager_the_filter_trigger_and_new_task(
     browser_endpoint, live_server, user, garden
 ):

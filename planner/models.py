@@ -81,6 +81,15 @@ class TaskLink(ValidatedModel):
         blank=True,
         verbose_name=_("Planting"),
     )
+    # An event is removed with its planting, so its link goes with it.
+    event = models.ForeignKey(
+        "garden.PlantingEvent",
+        on_delete=models.CASCADE,
+        related_name="task_links",
+        null=True,
+        blank=True,
+        verbose_name=_("Planting event"),
+    )
 
     class Meta:
         ordering = ["id"]
@@ -113,6 +122,13 @@ class TaskLink(ValidatedModel):
                         variety__isnull=True,
                         planting__isnull=False,
                     )
+                    | Q(
+                        area__isnull=True,
+                        crop__isnull=True,
+                        variety__isnull=True,
+                        planting__isnull=True,
+                        event__isnull=False,
+                    )
                 ),
                 name="task_link_exactly_one_target",
             ),
@@ -136,11 +152,16 @@ class TaskLink(ValidatedModel):
                 condition=Q(planting__isnull=False),
                 name="task_link_unique_planting",
             ),
+            models.UniqueConstraint(
+                fields=["task", "event"],
+                condition=Q(event__isnull=False),
+                name="task_link_unique_event",
+            ),
         ]
 
     @property
     def target(self):
-        return self.area or self.crop or self.variety or self.planting
+        return self.area or self.crop or self.variety or self.planting or self.event
 
     def __str__(self):
         return str(self.target)
@@ -162,5 +183,8 @@ class PlannerSubmission(ValidatedModel):
         verbose_name = _("Calendar submission")
         verbose_name_plural = _("Calendar submissions")
         constraints = [
-            models.CheckConstraint(condition=Q(kind="task"), name="planner_receipt_kind"),
+            # A tick records the task's completion and the record each of its links names.
+            models.CheckConstraint(
+                condition=Q(kind__in=["task", "tick"]), name="planner_receipt_kind"
+            ),
         ]

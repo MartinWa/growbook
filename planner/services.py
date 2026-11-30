@@ -1,17 +1,21 @@
-"""Validated calendar writes: planned tasks and their links."""
+"""Validated calendar writes: planned tasks, their links and a tick."""
 
 from dataclasses import dataclass
 from datetime import date
+from uuid import uuid5
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
 from core import receipts
 from core.models import User
 from core.writes import validated_write
-from garden.models import Crop, GrowingArea, Planting, Variety
+from garden.models import Crop, GrowingArea, Planting, PlantingCycle, PlantingEvent, Variety
+from garden.services import events as garden_events
+from garden.services.cycles import write_cycle_transition
 
 from . import queries
 from .models import PlannedTask, PlannerSubmission, TaskLink
@@ -27,13 +31,35 @@ class TaskResult:
     replayed: bool = False
 
 
+@dataclass(frozen=True)
+class TickOutcome:
+    """One linked record's share of a tick: what was written, or why nothing was."""
+
+    label: str
+    written: bool = False
+    failed: bool = False
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class TickResult:
+    """The completed task and one outcome per link, in the order they were applied."""
+
+    task: PlannedTask
+    replayed: bool = False
+    outcomes: tuple = ()
+
+
 LINK_FIELDS = {
     GrowingArea: "area",
     Crop: "crop",
     Variety: "variety",
     Planting: "planting",
+    PlantingEvent: "event",
 }
 LINK_MODELS = {field: model for model, field in LINK_FIELDS.items()}
+# Only the registers archive a record; a planting and an event are deleted instead.
+ARCHIVED_LINKS = ("area", "crop", "variety")
 
 
 def _outside_transaction(actor):
@@ -89,18 +115,19 @@ def _fingerprint(kind, action, pk, expected_updated_at, values, links=None):
 
 
 def _receipt(key, actor, kind, fingerprint):
+    """The task a replay of this key returns; both kinds read the same column."""
     receipt = PlannerSubmission.objects.filter(key=key).first()
-    target = receipts.accepted_target(
+    return receipts.accepted_target(
         receipt,
         actor.pk,
         digest=fingerprint,
         kind=kind,
+        target="task",
         conflict=PlannerConflict(
             _("This save key was already used with different content. Nothing was overwritten.")
         ),
         deleted=PlannerConflict(_("This record was deleted. It was not recreated.")),
     )
-    return target
 
 
 def _normalize_links(links):
@@ -132,7 +159,11 @@ def _resolve_links(links, previous_links=()):
             target = model.objects.get(pk=target_pk)
         except model.DoesNotExist as exc:
             raise ValidationError({"link": _("Choose a valid record.")}) from exc
-        if field != "planting" and target.is_archived and (field, target_pk) not in previous_links:
+        if (
+            field in ARCHIVED_LINKS
+            and target.is_archived
+            and (field, target_pk) not in previous_links
+        ):
             raise ValidationError({"link": _("Choose an active record for a new link.")})
         resolved[(field, target_pk)] = target
     return resolved
@@ -279,6 +310,160 @@ def reopen_task(*, actor, pk, submission_key=None, expected_updated_at):
         links=None,
         submission_key=submission_key,
         expected_updated_at=expected_updated_at,
+    )
+
+
+def _day_text(day):
+    return date_format(day, "DATE_FORMAT")
+
+
+def _tick_event(actor, event, day, key, label):
+    """Date one linked event at the completion day, keeping the event it already is."""
+    garden_events.edit_planting_event(
+        actor=actor,
+        pk=event.pk,
+        planting=event.planting_id,
+        kind=event.kind,
+        planned_date=event.planned_date,
+        actual_date=day,
+        note=event.note,
+        submission_key=uuid5(key, f"event-{event.pk}"),
+        expected_updated_at=event.updated_at,
+    )
+    return TickOutcome(
+        label,
+        written=True,
+        message=_("%(label)s: event dated %(date)s.") % {"label": label, "date": _day_text(day)},
+    )
+
+
+def _tick_planting(actor, planting, day, label):
+    """Start the planting's cycle at the completion day.
+
+    The cycle writer is receipt-free and expects its caller's transaction, and it starts
+    only a planned cycle, so a cycle that already started is reported, not raised.
+    """
+    with transaction.atomic(), validated_write():
+        _active_actor(actor)
+        cycle = PlantingCycle.objects.get(pk=planting.cycle_id)
+        if cycle.status != PlantingCycle.Status.PLANNED:
+            return TickOutcome(
+                label,
+                message=_("%(label)s: the cycle is already %(status)s, so nothing was recorded.")
+                % {"label": label, "status": cycle.get_status_display()},
+            )
+        write_cycle_transition(cycle.pk, cycle.updated_at, "start", day)
+    return TickOutcome(
+        label,
+        written=True,
+        message=_("%(label)s: cycle started on %(date)s.")
+        % {"label": label, "date": _day_text(day)},
+    )
+
+
+def _tick_link(*, actor, link, day, key, started, written):
+    """One link's share of a tick: the record that defines its completion, or why none."""
+    label = queries.link_label(link)
+    try:
+        if link.event_id is not None:
+            if link.event.planting_id in started:
+                # One tick reports one outcome: the cycle is the record that defines it.
+                return TickOutcome(
+                    label,
+                    message=_(
+                        "%(label)s: left as it is, because this tick starts the cycle "
+                        "of the same planting."
+                    )
+                    % {"label": label},
+                )
+            outcome = _tick_event(actor, link.event, day, key, label)
+        elif link.planting_id is not None:
+            outcome = _tick_planting(actor, link.planting, day, label)
+        else:
+            return TickOutcome(
+                label,
+                message=_("%(label)s: context only, so this record is unchanged.")
+                % {"label": label},
+            )
+    except ValidationError as exc:
+        outcome = TickOutcome(
+            label,
+            failed=True,
+            message=_("%(label)s not recorded. %(error)s")
+            % {"label": label, "error": " ".join(exc.messages)},
+        )
+    if outcome.failed and written:
+        # A retry has to know which links of this tick already reached their record.
+        outcome = TickOutcome(
+            label,
+            failed=True,
+            message=f"{outcome.message} "
+            + _("Recorded before this: %(links)s.") % {"links": ", ".join(written)},
+        )
+    return outcome
+
+
+def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_updated_at):
+    """Tick a task off and write the record that defines its completion.
+
+    The tick is its own receipt kind, apart from the create, edit, complete and reopen
+    writes. Every linked record is written through its own writer with a key derived from
+    this one, so a retried tick replays what it already wrote; those writers cannot share
+    one transaction, so the links are applied one at a time and each reports its own
+    outcome.
+    """
+    _outside_transaction(actor)
+    version = receipts.version_token(expected_updated_at)
+    task_id = _positive_id(pk, _("Choose a valid task."))
+    day = _date_value(completed_on or timezone.localdate(), "completed_on")
+    key = receipts.submission_key(submission_key)
+    fingerprint = _fingerprint("tick", "tick", task_id, version, {"completed_on": day})
+    retry = _receipt(key, actor, "tick", fingerprint)
+    if retry is not None:
+        return TickResult(retry, replayed=True)
+    task = _current(
+        PlannedTask,
+        task_id,
+        version,
+        missing=_("This task no longer exists. Reload the calendar."),
+        changed=_("This task changed while the form was open. Reload it before saving again."),
+    )
+    links = list(task.links.select_related("area", "crop", "variety", "planting", "event"))
+    # The task first: it checks the version, so a form left open writes no other record.
+    completed = complete_task(
+        actor=actor,
+        pk=task_id,
+        completed_on=day,
+        submission_key=uuid5(key, "task"),
+        expected_updated_at=version,
+    )
+    # The cycle comes first: an event of the same planting is left to the cycle that
+    # defines the completion, and that decision has to follow the outcome, not the order
+    # the links happen to be stored in.
+    ordered = sorted(links, key=lambda link: link.event_id is not None)
+    started, written, outcomes = set(), [], {}
+    for link in ordered:
+        outcome = _tick_link(
+            actor=actor, link=link, day=day, key=key, started=started, written=tuple(written)
+        )
+        outcomes[link.pk] = outcome
+        if outcome.written:
+            written.append(outcome.label)
+            if link.planting_id is not None:
+                started.add(link.planting_id)
+    with transaction.atomic(), validated_write():
+        _active_actor(actor)
+        replayed = _receipt(key, actor, "tick", fingerprint) is not None
+        if not replayed:
+            receipt = PlannerSubmission(
+                key=key, author=actor, kind="tick", payload_sha256=fingerprint, task_id=task_id
+            )
+            receipt.full_clean()
+            receipt.save()
+    return TickResult(
+        completed.task,
+        replayed=replayed,
+        outcomes=tuple(outcomes[link.pk] for link in links),
     )
 
 

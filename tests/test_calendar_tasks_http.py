@@ -164,7 +164,7 @@ def test_copying_an_observations_single_link_keeps_the_task_in_its_filter(
     page = client.get(url, {"from": f"entry-{entry.pk}"})
     assert page.status_code == 200
     form = page.context["form"]
-    assert form["link"].value() == f"{kind}-{target.pk}"
+    assert form["link"].value() == [f"{kind}-{target.pk}"]
     assert form.initial["planned_date"] == date(2026, 5, 4)
     response = client.post(
         url,
@@ -412,3 +412,170 @@ def test_a_malformed_link_address_is_unprocessable_not_a_server_error(client, us
     )
     assert response.status_code == 422
     assert PlannedTask.objects.count() == 0
+
+
+def todo_panel(response):
+    """The side-column to-do list, which must be the only thing open in its details."""
+    pattern = r'<details class="calendar-todo">(.*?)</details>'
+    return re.search(pattern, response.text, re.S).group(1)
+
+
+def test_a_task_saves_several_links_from_one_submit(client, user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    client.force_login(user)
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(
+            link=[
+                f"area-{garden.area.pk}",
+                f"planting-{garden.planting.pk}",
+                f"event-{event.pk}",
+            ]
+        ),
+    )
+    assert response.status_code == 302
+    task = PlannedTask.objects.get()
+    assert task.links.count() == 3
+    assert set(task.links.values_list("event_id", flat=True)) == {None, event.pk}
+
+
+def test_the_task_form_offers_an_outstanding_event_and_keeps_a_dated_one_selectable(
+    client, user, garden
+):
+    outstanding = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    dated = create_planting_event(
+        actor=user, planting=garden.planting, kind="harvest_start", actual_date=date(2026, 5, 3)
+    ).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic task",
+        links=(("event", dated.pk),),
+    ).task
+    client.force_login(user)
+    new = client.get(reverse("planner:task-new", args=[2026, 5]))
+    assert f'value="event-{outstanding.pk}"' in new.content.decode()
+    assert f'value="event-{dated.pk}"' not in new.content.decode()
+    # The task's own dated link stays in the picker, so saving the form keeps it.
+    edit = client.get(reverse("planner:task-edit", args=[task.pk]))
+    assert f'value="event-{dated.pk}" selected' in edit.content.decode()
+
+
+def test_the_to_do_panel_lists_planned_work_with_a_tick(client, user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    planned = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic planned work",
+        links=(("planting", garden.planting.pk), ("event", event.pk)),
+    ).task
+    done = services.create_task(
+        actor=user, planned_date=date(2026, 5, 11), title="Synthetic finished work"
+    ).task
+    services.complete_task(
+        actor=user,
+        pk=done.pk,
+        completed_on=date(2026, 5, 11),
+        expected_updated_at=done.updated_at,
+    )
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    page = client.get(reverse("planner:month", args=[2026, 5]))
+    # A collapsed summary on load, not an open list.
+    assert '<details class="calendar-todo">' in page.text
+    assert 'class="calendar-todo" open' not in page.text
+    panel = todo_panel(page)
+    assert "Synthetic planned work" in panel
+    assert "Synthetic finished work" not in panel
+    assert reverse("planner:task-complete", args=[planned.pk]) in panel
+    assert 'name="expected_updated_at"' in panel
+    # Several links are named one by one rather than collapsed into a count.
+    assert "Synthetic batch" in panel
+    assert "Sowing · May 12, 2026" in panel
+    # The tick is final, and the panel says so beside its list.
+    assert "A tick is final" in panel
+
+
+def test_the_to_do_panel_ignores_filters_and_stays_out_of_the_way(client, user, garden):
+    elsewhere = create_area(actor=user, name="Synthetic far bed").record
+    planting = create_planting(actor=user, crop=garden.crop, start_year=2026, area=elsewhere).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic filtered work",
+        links=(("planting", planting.pk),),
+    ).task
+    client.force_login(user)
+    page = client.get(f"{reverse('planner:month', args=[2026, 5])}?area={garden.area.pk}")
+    assert task.title in todo_panel(page)
+    # A row opens the panel from the list it was read on, and returns focus to that row.
+    row = re.search(r'href="([^"]*from=todo[^"]*)"', todo_panel(page)).group(1)
+    assert "from=todo" in row
+    month = reverse("planner:month", args=[2026, 5])
+    opened = client.get(f"{month}?area={garden.area.pk}&item=task-{task.pk}&from=todo")
+    assert opened.context["panel"]["item"].task.pk == task.pk
+    assert f'data-return-focus="calendar-todo-item-task-{task.pk}"' in opened.text
+    assert 'class="calendar-todo" open' in opened.text
+
+
+def test_a_tick_from_the_to_do_panel_writes_the_linked_record(client, user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic ticked work",
+        links=(("event", event.pk),),
+    ).task
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-complete", args=[task.pk]),
+        {
+            "submission_key": str(uuid4()),
+            "expected_updated_at": task.updated_at.isoformat(),
+            "completed_on": "2026-05-15",
+        },
+    )
+    assert response.status_code == 302
+    task.refresh_from_db()
+    event.refresh_from_db()
+    assert task.completed_on == date(2026, 5, 15)
+    assert event.actual_date == date(2026, 5, 15)
+    page = client.get(response.url)
+    # The completed task leaves the planned list and the report names what was written.
+    assert "Synthetic ticked work" not in todo_panel(page)
+    assert "event dated" in page.text
+
+
+def test_the_tick_reports_a_link_that_was_left_alone(client, user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic ticked work",
+        links=(("planting", garden.planting.pk), ("event", event.pk)),
+    ).task
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-complete", args=[task.pk]),
+        {
+            "submission_key": str(uuid4()),
+            "expected_updated_at": task.updated_at.isoformat(),
+            "completed_on": "2026-05-15",
+        },
+    )
+    assert response.status_code == 302
+    page = client.get(response.url)
+    assert "cycle started on" in page.text
+    assert "left as it is" in page.text

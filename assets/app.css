@@ -2044,20 +2044,24 @@
   }
 
   /* The heading is the affordance; the native marker would sit above it on its own line. */
-  .calendar-overview > summary {
+  .calendar-overview > summary,
+  .calendar-todo > summary {
     @apply flex cursor-pointer items-center justify-between gap-2;
     list-style: none;
   }
 
-  .calendar-overview > summary::-webkit-details-marker {
+  .calendar-overview > summary::-webkit-details-marker,
+  .calendar-todo > summary::-webkit-details-marker {
     display: none;
   }
 
-  .calendar-overview[open] > summary .filter-arrow {
+  .calendar-overview[open] > summary .filter-arrow,
+  .calendar-todo[open] > summary .filter-arrow {
     transform: translateY(2px) rotate(225deg);
   }
 
-  .calendar-overview[open] > summary {
+  .calendar-overview[open] > summary,
+  .calendar-todo[open] > summary {
     @apply mb-2;
   }
 
@@ -2079,6 +2083,45 @@
   }
 
   .calendar-card .field-help {
+    color: var(--color-muted);
+  }
+
+  .calendar-todo-items {
+    @apply m-0 list-none p-0;
+  }
+
+  /* The tick, the day and the label share the first line; the links take their own. */
+  .calendar-todo-row {
+    @apply my-2 grid min-w-0 items-baseline gap-x-2;
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .calendar-todo-form {
+    @apply contents;
+  }
+
+  .calendar-todo-check {
+    @apply inline-flex size-6 shrink-0 items-center justify-center rounded-sm border border-control-border bg-base-100 text-secondary;
+    grid-column: 1;
+  }
+
+  .calendar-todo-check:hover {
+    @apply bg-control-hover text-base-content;
+  }
+
+  .calendar-todo-day {
+    @apply shrink-0 text-xs font-semibold text-secondary;
+    grid-column: 2;
+  }
+
+  .calendar-todo-row .calendar-item {
+    @apply min-w-0;
+    grid-column: 3;
+  }
+
+  .calendar-todo-links {
+    @apply m-0 list-none p-0 text-xs;
+    grid-column: 3;
     color: var(--color-muted);
   }
 
@@ -2270,7 +2313,8 @@
 
   .calendar-year-items .calendar-item-text,
   .calendar-panel-items .calendar-item-text,
-  .calendar-overview-items .calendar-item-text {
+  .calendar-overview-items .calendar-item-text,
+  .calendar-todo-items .calendar-item-text {
     @apply whitespace-normal;
     overflow: visible;
     overflow-wrap: anywhere;
@@ -2362,6 +2406,11 @@
 
     .calendar-more {
       @apply min-h-11 px-3 text-sm;
+    }
+
+    /* The tick keeps the shared control target on a touch screen. */
+    .calendar-todo-check {
+      @apply size-11;
     }
   }
 

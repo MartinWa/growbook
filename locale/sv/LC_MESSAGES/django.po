@@ -2824,3 +2824,45 @@ msgstr "Går ut"
 msgid "Token count"
 msgstr "Antal token"
 
+msgid "To do"
+msgstr "Att göra"
+
+msgid "No planned work is left in this month."
+msgstr "Inget planerat arbete återstår den här månaden."
+
+msgid "A tick is final: it completes the task and records the linked planting or event. Reopening the task clears its completion day only."
+msgstr "En bockning är slutgiltig: den slutför uppgiften och registrerar den kopplade odlingen eller händelsen. Om du återöppnar uppgiften rensas bara dagen då den blev klar."
+
+msgid "Tick off %(title)s"
+msgstr "Bocka av %(title)s"
+
+msgid "Linked records"
+msgstr "Kopplade poster"
+
+msgid "Choose several records by selecting them together."
+msgstr "Välj flera poster genom att markera dem tillsammans."
+
+msgid "%(label)s: event dated %(date)s."
+msgstr "%(label)s: händelsen daterad %(date)s."
+
+msgid "%(label)s: cycle started on %(date)s."
+msgstr "%(label)s: odlingscykeln startades %(date)s."
+
+msgid "%(label)s: the cycle is already %(status)s, so nothing was recorded."
+msgstr "%(label)s: odlingscykeln är redan %(status)s, så inget registrerades."
+
+msgid "%(label)s: left as it is, because this tick starts the cycle of the same planting."
+msgstr "%(label)s: lämnad som den är, eftersom den här bockningen startar odlingscykeln för samma odling."
+
+msgid "%(label)s: context only, so this record is unchanged."
+msgstr "%(label)s: endast sammanhang, så posten är oförändrad."
+
+msgid "%(label)s not recorded. %(error)s"
+msgstr "%(label)s registrerades inte. %(error)s"
+
+msgid "Recorded before this: %(links)s."
+msgstr "Registrerat före detta: %(links)s."
+
+msgid "Planned planting events"
+msgstr "Planerade odlingshändelser"
+

@@ -15,10 +15,11 @@ behavior — saving, retries, navigation between pages — is in
   editing them. The tick is optional: an observation does not need to appear just because
   it has a date.
 - **Planned tasks** are the calendar's own small notes for work ahead. A task with no
-  completion date sits on its planned date. **Mark done** records the day it was done and
-  moves it there; **Reopen task** puts it back on the planned date. A task may link one
-  growing area, crop, variety or planting, and the link is what the area, crop, variety and
-  planting filters match.
+  completion date sits on its planned date. **Mark done** completes it, moves it to the day
+  it was done and writes the one linked record that defines that completion, as [To do](#to-do)
+  describes; **Reopen task** clears the completion day and puts the task back on its planned
+  date. A task may link a growing area, crop, variety, planting or planting event, or several
+  of them, and the links are what the area, crop, variety and planting filters match.
 - **One item for the first recorded event.** When an observation records planting events,
   the calendar pairs it with the first of them and shows a single item that opens both, with
   the two icons side by side on one row and the observation's title as its text. The item
@@ -86,7 +87,8 @@ cannot read is not found rather than silently ignored.
 ## Writing a task
 
 **New task** in the control row, beside the month navigation and the filters, opens a
-form with a date, an optional title, an optional note and an optional linked record. One of the title or the note is required. **Edit task** in
+form with a date, an optional title, an optional note and any number of linked records,
+chosen together in one list. One of the title or the note is required. **Edit task** in
 the panel changes the same fields, and **Delete task** asks for confirmation. A completed
 task keeps its completion day when it is edited.
 
@@ -96,6 +98,21 @@ another. A retried save that is no longer current changes nothing and explains w
 
 Task forms recover unsaved writing after reloads and language changes as described in
 [Unsaved writing](getting-started.md#unsaved-writing).
+
+## To do
+
+Last in the side column, **To do** lists the month's planned tasks, collapsed until you
+open it. Each row carries a tick, the day the task is planned for and the task itself,
+which opens the same panel as the grid, and a task with several links names each of them
+under the title. A tick completes the task and the record that defines it: a linked
+planting's cycle starts on that day, and a linked planting event is dated as done, in
+place, without recording a second event. Other links — a growing area, crop or variety —
+describe where the work belongs and are left unchanged.
+
+A tick is final. It reports one line per link, and a link that cannot be written says why
+and names the links the same tick already wrote. **Reopen task** clears the completion day
+only: the cycle keeps its start and the event keeps its date, so reopening is not an undo.
+Ticking completes the task whatever a link reports, so a task is never left half planned.
 
 ## This time last year
 
@@ -133,5 +150,7 @@ assistive technology. The pictures are original artwork made for GrowBook.
 ## Read-only records
 
 Planting events and diary observations are written where they belong: in
-[Plantings](plantings.md) and [Diary](diary.md). The calendar edits only its own tasks,
-and the panel links every other item to its record.
+[Plantings](plantings.md) and [Diary](diary.md). Ticking a task is the one write the
+calendar makes outside its own tasks: it starts the linked planting's cycle and dates the
+linked planting event. Every other change is made where the record lives, and the panel
+links each item to it.

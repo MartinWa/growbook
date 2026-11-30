@@ -15,8 +15,8 @@ class PlannedTaskAdmin(ReadOnlyAdmin):
 
 @admin.register(TaskLink)
 class TaskLinkAdmin(ReadOnlyAdmin):
-    list_display = ["task", "area", "crop", "variety", "planting"]
-    list_select_related = ["task", "area", "crop", "variety", "planting"]
+    list_display = ["task", "area", "crop", "variety", "planting", "event"]
+    list_select_related = ["task", "area", "crop", "variety", "planting", "event"]
 
 
 @admin.register(PlannerSubmission)
