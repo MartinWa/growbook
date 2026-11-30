@@ -201,20 +201,18 @@ def test_the_control_row_holds_the_pager_the_filter_trigger_and_new_task(
         trigger_box = page.locator("[data-filter-disclosure] > summary").bounding_box()
         task_box = page.locator(".calendar-new-task").bounding_box()
         assert nav_box is not None and trigger_box is not None and task_box is not None
-        row_top = min(nav_box["y"], trigger_box["y"], task_box["y"])
-        row_bottom = max(
-            nav_box["y"] + nav_box["height"],
-            trigger_box["y"] + trigger_box["height"],
-            task_box["y"] + task_box["height"],
-        )
-        # All three controls share one row.
-        assert row_bottom - row_top < trigger_box["height"] * 1.5
-        # The row's right edge lines up with the side column ("This time last year"),
-        # and the Filter trigger sits directly next to New task.
-        side_box = page.locator(".calendar-side").bounding_box()
-        assert side_box is not None
-        assert abs(task_box["x"] + task_box["width"] - (side_box["x"] + side_box["width"])) < 2
+        # The pager and the two buttons stack under the month name, inside the title
+        # column: the row may wrap, but it stays in its column, it never runs under the
+        # picture, and the Filter trigger sits directly beside New task.
+        picture_box = page.locator(".calendar-vignette").bounding_box()
+        column = page.locator(".calendar-controls").bounding_box()
+        assert picture_box is not None and column is not None
+        for box in (nav_box, trigger_box, task_box):
+            assert box["x"] >= column["x"] - 1
+            assert box["x"] + box["width"] <= column["x"] + column["width"] - 1
+        assert nav_box["y"] + nav_box["height"] <= trigger_box["y"] + 1
         assert 0 <= task_box["x"] - (trigger_box["x"] + trigger_box["width"]) < 20
+        assert abs(column["x"] + column["width"] - (picture_box["x"] - 16)) < 2
 
 
 def test_opening_the_filters_keeps_the_trigger_in_place(
@@ -388,19 +386,41 @@ def test_the_month_vignette_is_decorative_and_desktop_only(browser_endpoint, liv
         expect(vignette).to_be_visible()
         expect(vignette).to_have_attribute("alt", "")
         expect(vignette).to_have_attribute("aria-hidden", "true")
-        assert vignette.evaluate("image => image.naturalWidth") == 720
+        assert vignette.evaluate("image => image.naturalWidth") == 1200
         expect(page.locator(".calendar-new-task")).to_be_visible()
-        # The picture spans the title row and reaches the end of the month-name row.
+        # The picture keeps its own 2:1 frame in the column beside the stacked controls: it
+        # is shown whole, so the box it paints has the artwork's ratio and meets the
+        # control row's bottom edge.
         vignette_box = vignette.bounding_box()
-        label_box = page.locator(".calendar-month-label").bounding_box()
-        assert vignette_box is not None and label_box is not None
+        controls_box = page.locator(".calendar-controls").bounding_box()
+        assert vignette_box is not None and controls_box is not None
+        ratio = vignette.evaluate("image => image.clientWidth / image.clientHeight")
+        assert abs(ratio - 2) < 0.05
         image_bottom = vignette_box["y"] + vignette_box["height"]
-        label_bottom = label_box["y"] + label_box["height"]
-        assert abs(image_bottom - label_bottom) < 2
+        assert abs(image_bottom - (controls_box["y"] + controls_box["height"])) < 2
     with browser_page(browser_endpoint, viewport={"width": 390, "height": 844}) as page:
         login(page, live_server, user, "en")
         page.goto(live_server.url + month_url())
         expect(page.locator(".calendar-vignette")).to_be_hidden()
+
+
+def test_the_picture_holds_its_frame_when_the_controls_wrap(browser_endpoint, live_server, user):
+    with browser_page(browser_endpoint, viewport={"width": 1000, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        vignette = page.locator(".calendar-vignette")
+        expect(vignette).to_be_visible()
+        pager_box = page.locator(".month-navigation").bounding_box()
+        buttons_box = page.locator(".calendar-controls-end").bounding_box()
+        picture_box = vignette.bounding_box()
+        controls_box = page.locator(".calendar-controls").bounding_box()
+        assert pager_box and buttons_box and picture_box and controls_box
+        # The buttons drop to a second line here, and the picture is not squeezed by it.
+        assert buttons_box["y"] > pager_box["y"] + 1
+        assert abs(vignette.evaluate("image => image.clientWidth / image.clientHeight") - 2) < 0.05
+        image_bottom = picture_box["y"] + picture_box["height"]
+        assert abs(image_bottom - (controls_box["y"] + controls_box["height"])) < 2
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
 
 
 def test_an_overview_row_opens_the_panel_and_focus_returns_to_the_row(
