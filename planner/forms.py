@@ -1,4 +1,4 @@
-"""Calendar filters, task forms and the shared month note."""
+"""Calendar filters and task forms."""
 
 from uuid import uuid4
 
@@ -214,15 +214,3 @@ class TaskActionForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         describe_fields(self)
-
-
-class MonthNoteForm(forms.Form):
-    """The one shared note for the shown month."""
-
-    submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
-    expected_updated_at = VersionField(required=False)
-    body = forms.CharField(
-        label=_("Note for this month"),
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 3}),
-    )

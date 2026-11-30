@@ -2,7 +2,9 @@
 
 import re
 from datetime import date
+from html import unescape
 from types import SimpleNamespace
+from urllib.parse import urljoin
 from uuid import uuid4
 
 import pytest
@@ -18,7 +20,7 @@ from garden.services import (
     create_planting_event,
 )
 from planner.queries import year_range
-from planner.services import create_task
+from planner.services import complete_task, create_task
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -92,6 +94,13 @@ def cell_visible_text(cell):
 
 def heading_names(response):
     return re.findall(r'<th scope="col">([^<]+)</th>', response.text)
+
+
+def page_without_overview(response):
+    """The page minus the side-column overview, which lists the month's items again."""
+    return re.sub(
+        r'<details class="calendar-overview">.*?</details>', "", response.text, flags=re.S
+    )
 
 
 def test_calendar_redirects_to_the_current_month(client, user):
@@ -188,7 +197,8 @@ def test_entry_and_event_render_once_with_both_links(client, user, garden):
     client.force_login(user)
     response = client.get(month_url())
     assert response.status_code == 200
-    assert response.text.count("Synthetic combined observation") == 1
+    assert response.text.count("Synthetic combined observation") == 2
+    assert page_without_overview(response).count("Synthetic combined observation") == 1
     assert f"item=entry-{entry.pk}" in response.text
     panel = client.get(f"{month_url()}?item=entry-{entry.pk}")
     assert f'href="{entry.get_absolute_url()}"' in panel.text
@@ -284,8 +294,11 @@ def test_the_month_page_needs_no_per_item_queries(client, user, garden, django_a
         make_entry(user, day=date(2026, 5, day), show_in_calendar=True)
     client.force_login(user)
     # Session, user, events, entries with their links and event rows, tasks with their
-    # links, the month note and one query per filter choice.
-    with django_assert_num_queries(16):
+    # links, one query per filter choice, and the side column's two lists. The monthly
+    # overview builds the same labels as the grid, unfiltered, through the same builder,
+    # so it costs that builder's five queries and no per-row query: one more panel would
+    # need its own reason.
+    with django_assert_num_queries(20):
         response = client.get(month_url())
     assert response.status_code == 200
 
@@ -374,7 +387,8 @@ def test_an_opened_item_shows_its_note_and_links(client, user, garden):
     assert re.search(r"<dialog[^>]*data-calendar-panel[^>]*\bopen\b", response.text)
     assert 'data-return-focus="calendar-item-entry-' + str(entry.pk) + '"' in response.text
     assert 'data-close-url="/calendar/2026/5/"' in response.text
-    assert response.text.count("Synthetic panel observation") == 2
+    assert response.text.count("Synthetic panel observation") == 3
+    assert page_without_overview(response).count("Synthetic panel observation") == 2
     assert "Synthetic panel note" in response.text
     assert f'href="{entry.get_absolute_url()}"' in response.text
     assert 'class="calendar-item-title"' in response.text
@@ -689,3 +703,103 @@ def test_the_overflow_label_is_translated(client, user, garden):
     assert "+1 till" in client.get(month_url()).text
     client.cookies["django_language"] = "en"
     assert "+1 more" in client.get(month_url()).text
+
+
+def overview_panel(response):
+    """The side-column overview, which must be the only thing open in its details."""
+    return re.search(
+        r'<details class="calendar-overview">(.*?)</details>', response.text, re.S
+    ).group(1)
+
+
+def test_the_monthly_overview_starts_collapsed_and_lists_the_whole_month(client, user, garden):
+    other_area = create_area(actor=user, name="Synthetic far bed").record
+    elsewhere = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, area=other_area
+    ).record
+    filtered_out = create_planting_event(
+        actor=user, planting=elsewhere, kind="sowing", planned_date=date(2026, 5, 4)
+    ).record
+    shown = make_event(user, garden, planned=date(2026, 5, 12))
+    entry = make_entry(user, day=date(2026, 5, 3), body="Synthetic overview observation")
+    task = make_task(user, day=date(2026, 5, 20))
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(f"{month_url()}?area={garden.area.pk}")
+    # A collapsed summary on load, not an open panel.
+    assert '<details class="calendar-overview">' in response.text
+    assert 'class="calendar-overview" open' not in response.text
+    panel = overview_panel(response)
+    # The month itself, in date order, including the item the active filter hides.
+    days = re.findall(r'<time class="calendar-overview-day" datetime="([\d-]+)"', panel)
+    assert days == ["2026-05-03", "2026-05-04", "2026-05-12", "2026-05-20"]
+    for address in (
+        f"item=entry-{entry.pk}",
+        f"item=event-{filtered_out.pk}",
+        f"item=event-{shown.pk}",
+        f"item=task-{task.pk}",
+    ):
+        assert address in panel
+    # The panel keeps the filters and opens the same day panel the grid links to.
+    link = unescape(re.search(r'href="([^"]*item=task-\d+[^"]*)"', panel).group(1))
+    assert f"area={garden.area.pk}" in link
+    opened = client.get(urljoin(month_url(), link))
+    assert opened.status_code == 200
+    assert opened.context["panel"]["item"].task.pk == task.pk
+
+
+def test_a_month_without_items_explains_the_monthly_overview(client, user):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    panel = overview_panel(client.get(month_url()))
+    assert "Nothing recorded or planned in this month." in panel
+    assert "<li>" not in panel
+    # The panel says which observations it cannot show, so it is not read as an archive.
+    assert "marked Show in calendar" in panel
+
+
+def test_the_monthly_overview_title_follows_the_interface_language(client, user):
+    client.force_login(user)
+    assert "Månadsöversikt" in client.get(month_url()).text
+    client.cookies["django_language"] = "en"
+    assert "Monthly overview" in client.get(month_url()).text
+
+
+def test_the_overview_lists_a_completed_task_on_the_day_it_was_done(client, user):
+    inside = make_task(user, day=date(2026, 5, 10), title="Synthetic may task")
+    elsewhere = create_task(
+        actor=user, planned_date=date(2026, 5, 11), title="Synthetic june task"
+    ).task
+    complete_task(
+        actor=user,
+        pk=inside.pk,
+        completed_on=date(2026, 5, 24),
+        expected_updated_at=inside.updated_at,
+    )
+    complete_task(
+        actor=user,
+        pk=elsewhere.pk,
+        completed_on=date(2026, 6, 2),
+        expected_updated_at=elsewhere.updated_at,
+    )
+    client.force_login(user)
+    panel = overview_panel(client.get(month_url()))
+    # A task completed in the month moves to the day it was done, and does not stay planned.
+    assert 'datetime="2026-05-24"' in panel
+    assert 'datetime="2026-05-10"' not in panel
+    # A task completed in another month belongs to that month, not this one.
+    assert "Synthetic june task" not in panel
+    june = overview_panel(client.get(month_url(2026, 6)))
+    assert "Synthetic june task" in june
+    assert 'datetime="2026-06-02"' in june
+
+
+def test_the_month_note_is_gone_from_the_page_and_its_route(client, user):
+    client.force_login(user)
+    response = client.get(month_url())
+    assert response.status_code == 200
+    assert "Månadsanteckning" not in response.text
+    assert "calendar-note" not in response.text
+    client.cookies["django_language"] = "en"
+    assert "Month note" not in client.get(month_url()).text
+    assert client.get("/calendar/2026/5/note/").status_code == 404

@@ -1,4 +1,4 @@
-"""Planned tasks, their links and the shared month note."""
+"""Planned tasks, their links and the month they are read in."""
 
 from datetime import date
 
@@ -9,7 +9,7 @@ from django.utils import translation
 from core import receipts
 from garden.services import create_area, create_crop, create_planting, create_planting_event
 from planner import services
-from planner.models import MonthNote, PlannedTask, PlannerSubmission, TaskLink
+from planner.models import PlannedTask, PlannerSubmission, TaskLink
 from planner.queries import month_context, month_items, previous_year_items, task_label
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -254,8 +254,6 @@ def test_inactive_accounts_cannot_write(user):
     user.save(update_fields=["is_active"])
     with pytest.raises(PermissionDenied):
         services.create_task(actor=user, planned_date=date(2026, 5, 10), title="Synthetic task")
-    with pytest.raises(PermissionDenied):
-        services.save_month_note(actor=user, year=2026, month=5, body="Synthetic note")
 
 
 def test_the_previous_year_lists_completed_tasks_and_never_copies_them(user):
@@ -271,64 +269,10 @@ def test_the_previous_year_lists_completed_tasks_and_never_copies_them(user):
     assert month_items(2026, 5) == []
 
 
-def test_a_month_note_is_saved_once_and_guarded_by_its_version(user):
-    first = services.save_month_note(
-        actor=user,
-        year=2026,
-        month=5,
-        body="First note",
-        submission_key=receipts.submission_key(None),
-    )
-    assert first.note.body == "First note"
-    note = MonthNote.objects.get(year=2026, month=5)
-    second = services.save_month_note(
-        actor=user,
-        year=2026,
-        month=5,
-        body="Second note",
-        expected_updated_at=note.updated_at,
-        submission_key=receipts.submission_key(None),
-    )
-    assert second.note.body == "Second note"
-    with pytest.raises(services.PlannerConflict, match="changed while the form was open"):
-        services.save_month_note(
-            actor=user,
-            year=2026,
-            month=5,
-            body="Stale note",
-            expected_updated_at=note.updated_at,
-            submission_key=receipts.submission_key(None),
-        )
-
-
-def test_a_note_saved_twice_with_one_key_replays_the_first_save(user):
-    key = receipts.submission_key(None)
-    values = {
-        "actor": user,
-        "year": 2026,
-        "month": 5,
-        "body": "Synthetic note",
-        "submission_key": key,
-    }
-    first = services.save_month_note(**values)
-    replay = services.save_month_note(**values)
-    assert first.replayed is False and replay.replayed is True
-    assert MonthNote.objects.count() == 1
-
-
-def test_a_first_note_save_loses_to_a_note_created_meanwhile(user):
-    services.save_month_note(actor=user, year=2026, month=5, body="Synthetic note")
-    with pytest.raises(services.PlannerConflict, match="changed while the form was open"):
-        services.save_month_note(actor=user, year=2026, month=5, body="Late first save")
-
-
-def test_the_month_context_exposes_the_note(user):
-    services.save_month_note(actor=user, year=2026, month=5, body="Synthetic note")
+def test_the_month_context_places_the_new_task_date(user):
     context = month_context(2026, 5, today=date(2026, 5, 9))
-    assert context["month_note"].body == "Synthetic note"
     assert context["new_task_date"] == date(2026, 5, 9)
     other = month_context(2026, 6, today=date(2026, 5, 9))
-    assert other["month_note"] is None
     assert other["new_task_date"] == date(2026, 6, 1)
 
 

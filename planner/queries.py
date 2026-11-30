@@ -16,7 +16,7 @@ from diary.models import DiaryEntry, DiaryEntryEvent, DiaryLink
 from garden.models import GrowingArea, PlantingEvent
 from garden.queries import descendant_ids
 
-from .models import MonthNote, PlannedTask, TaskLink
+from .models import PlannedTask, TaskLink
 
 FIRST_YEAR = 2000
 EXCERPT_LENGTH = 80
@@ -582,7 +582,9 @@ def month_context(year, month, *, today=None, filters=None, address=None, day=No
         "previous_year_label": date_format(date(year - 1, month, 1), "F Y")
         if year - 1 >= FIRST_YEAR
         else "",
-        "month_note": MonthNote.objects.filter(year=year, month=month).first(),
+        # The side column reads the same labels unfiltered: one placement rule, so a day
+        # cell and the overview never disagree about what happened.
+        "overview_items": month_items(year, month),
         "vignette": f"images/calendar/{calendar.month_name[month].lower()}.webp",
         "new_task_date": today if (today.year, today.month) == (year, month) else start,
         "panel": _panel(year, month, items, address, day),

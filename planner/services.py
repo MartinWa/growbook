@@ -1,4 +1,4 @@
-"""Validated calendar writes: planned tasks, links and the shared month note."""
+"""Validated calendar writes: planned tasks and their links."""
 
 from dataclasses import dataclass
 from datetime import date
@@ -14,22 +14,16 @@ from core.writes import validated_write
 from garden.models import Crop, GrowingArea, Planting, Variety
 
 from . import queries
-from .models import MonthNote, PlannedTask, PlannerSubmission, TaskLink
+from .models import PlannedTask, PlannerSubmission, TaskLink
 
 
 class PlannerConflict(ValidationError):
-    """A task or note changed, disappeared, or was deleted while the form was open."""
+    """A task changed, disappeared, or was deleted while the form was open."""
 
 
 @dataclass(frozen=True)
 class TaskResult:
     task: PlannedTask
-    replayed: bool = False
-
-
-@dataclass(frozen=True)
-class NoteResult:
-    note: MonthNote
     replayed: bool = False
 
 
@@ -301,54 +295,3 @@ def delete_task(*, actor, pk, expected_updated_at):
             changed=_("This task changed while the form was open. Reload it before saving again."),
         )
         task.delete()
-
-
-def save_month_note(*, actor, year, month, body, submission_key=None, expected_updated_at=None):
-    """Create or replace the one note for a month, with a stale-edit guard."""
-    _outside_transaction(actor)
-    if type(year) is not int or not 1 <= year <= 9999:
-        raise ValidationError({"year": _("Choose a valid month.")})
-    if type(month) is not int or not 1 <= month <= 12:
-        raise ValidationError({"month": _("Choose a valid month.")})
-    if not isinstance(body, str):
-        raise ValidationError(_("Enter text, or leave this field blank."))
-    body = body.strip()
-    if expected_updated_at is not None:
-        receipts.version_token(expected_updated_at)
-    values = {"year": year, "month": month, "body": body}
-    action = "edit" if expected_updated_at is not None else "create"
-    key = receipts.submission_key(submission_key)
-    fingerprint = _fingerprint("note", action, None, expected_updated_at, values)
-    with transaction.atomic(), validated_write():
-        _active_actor(actor)
-        retry = _receipt(key, actor, "note", fingerprint)
-        if retry is not None:
-            return NoteResult(retry, replayed=True)
-        note = MonthNote.objects.filter(year=year, month=month).first()
-        if expected_updated_at is None:
-            # A first save has no version; a note that appeared meanwhile still wins.
-            if note is not None:
-                raise PlannerConflict(
-                    _("This note changed while the form was open. Reload it before saving again.")
-                )
-        elif note is None:
-            raise PlannerConflict(_("This note no longer exists. Reload the calendar."))
-        elif note.updated_at != expected_updated_at:
-            raise PlannerConflict(
-                _("This note changed while the form was open. Reload it before saving again.")
-            )
-        if note is None:
-            note = MonthNote(year=year, month=month)
-        note.body = body
-        note.full_clean()
-        note.save()
-        receipt = PlannerSubmission(
-            key=key,
-            author=actor,
-            kind="note",
-            payload_sha256=fingerprint,
-            note=note,
-        )
-        receipt.full_clean()
-        receipt.save()
-        return NoteResult(note)

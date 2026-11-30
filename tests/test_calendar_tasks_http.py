@@ -1,14 +1,11 @@
-"""Calendar task and month-note writes over HTTP: forms, receipts and permissions."""
+"""Calendar task writes over HTTP: forms, receipts and permissions."""
 
 import re
 from datetime import date
-from html import unescape
 from types import SimpleNamespace
-from urllib.parse import urljoin
 from uuid import uuid4
 
 import pytest
-from django.db import OperationalError
 from django.urls import reverse
 from django.utils import timezone
 
@@ -22,7 +19,7 @@ from garden.services import (
     create_variety,
 )
 from planner import services
-from planner.models import MonthNote, PlannedTask
+from planner.models import PlannedTask
 from planner.queries import month_items
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -121,13 +118,13 @@ def test_a_task_form_needs_a_title_or_a_note(client, user):
     assert PlannedTask.objects.count() == 0
 
 
-def test_the_month_page_offers_the_new_task_link_and_the_note_form(client, user):
+def test_the_month_page_offers_the_new_task_link_and_the_overview(client, user):
     client.force_login(user)
     response = client.get(reverse("planner:month", args=[2026, 5]) + "?area=")
     assert response.status_code == 200
     assert reverse("planner:task-new", args=[2026, 5]).encode() in response.content
-    assert b'name="note-body"' in response.content
-    assert reverse("planner:note", args=[2026, 5]).encode() in response.content
+    assert b'class="calendar-overview"' in response.content
+    assert b'name="note-body"' not in response.content
 
 
 def test_a_previous_year_item_prefills_the_new_task_form(client, user, garden):
@@ -325,83 +322,10 @@ def test_deleting_a_task_needs_confirmation(client, user):
     assert not PlannedTask.objects.filter(pk=task.pk).exists()
 
 
-def test_the_month_note_is_saved_and_a_stale_save_keeps_the_text(client, user):
-    client.force_login(user)
-    url = reverse("planner:note", args=[2026, 5])
-    response = client.post(
-        url,
-        {"note-submission_key": str(uuid4()), "note-body": "Synthetic note"},
-    )
-    assert response.status_code == 302
-    note = MonthNote.objects.get(year=2026, month=5)
-    assert note.body == "Synthetic note"
-    stale = client.post(
-        url,
-        {
-            "note-submission_key": str(uuid4()),
-            "note-body": "Stale text",
-            "note-expected_updated_at": "2026-05-01T10:00:00+00:00",
-        },
-    )
-    assert stale.status_code == 409
-    assert b"Stale text" in stale.content
-    note.refresh_from_db()
-    assert note.body == "Synthetic note"
-
-
-def test_a_note_retry_is_idempotent(client, user):
-    client.force_login(user)
-    url = reverse("planner:note", args=[2026, 5])
-    payload = {"note-submission_key": str(uuid4()), "note-body": "Synthetic note"}
-    assert client.post(url, payload).status_code == 302
-    assert client.post(url, payload).status_code == 302
-    assert MonthNote.objects.count() == 1
-
-
-@pytest.mark.parametrize("failure", ["conflict", "database"])
-def test_failed_note_pages_keep_item_and_language_return_links_readable(
-    client, user, monkeypatch, failure
-):
-    task = services.create_task(
-        actor=user, planned_date=date(2026, 5, 10), title="Synthetic task"
-    ).task
-
-    def failed_save(**kwargs):
-        if failure == "conflict":
-            raise services.PlannerConflict("Synthetic note conflict")
-        raise OperationalError("Synthetic database contention")
-
-    monkeypatch.setattr(services, "save_month_note", failed_save)
-    client.force_login(user)
-    url = reverse("planner:note", args=[2026, 5], query=[("type", "task"), ("type", "event")])
-    failed = client.post(
-        url, {"note-submission_key": str(uuid4()), "note-body": "Preserved synthetic writing"}
-    )
-    assert failed.status_code == (409 if failure == "conflict" else 503)
-    assert b"Preserved synthetic writing" in failed.content
-    item_link = unescape(re.search(r'href="([^"]*item=task-\d+[^"]*)"', failed.text).group(1))
-    opened = client.get(urljoin(url, item_link), follow=True)
-    assert opened.status_code == 200
-    assert opened.context["panel"]["item"].task.pk == task.pk
-    assert opened.wsgi_request.GET.getlist("type") == ["task", "event"]
-    language_next = unescape(re.search(r'name="next" value="([^"]*)"', failed.text).group(1))
-    returned = client.get(language_next, follow=True)
-    assert returned.status_code == 200
-    assert returned.wsgi_request.path == reverse("planner:month", args=[2026, 5])
-    assert returned.wsgi_request.GET.getlist("type") == ["task", "event"]
-    assert not MonthNote.objects.exists()
-
-
-def test_an_out_of_range_month_has_no_task_form(client, user):
+def test_an_out_of_range_month_has_no_calendar_page(client, user):
     client.force_login(user)
     assert client.get(reverse("planner:task-new", args=[1999, 5])).status_code == 404
-    assert (
-        client.post(
-            reverse("planner:note", args=[1999, 5]),
-            {"note-submission_key": str(uuid4()), "note-body": "Synthetic note"},
-        ).status_code
-        == 404
-    )
+    assert client.get(reverse("planner:month", args=[1999, 5])).status_code == 404
 
 
 def test_an_inactive_account_cannot_write(client, user):
@@ -458,27 +382,6 @@ def test_a_retry_survives_archiving_the_linked_record(client, user, garden):
     assert retry["Location"] == first["Location"]
     assert PlannedTask.objects.count() == 1
     assert PlannedTask.objects.get().links.get().area_id == garden.area.pk
-
-
-def test_the_note_form_addresses_the_month_not_an_opened_item(client, user):
-    task = services.create_task(
-        actor=user, planned_date=date(2026, 5, 10), title="Synthetic task"
-    ).task
-    client.force_login(user)
-    page_url = reverse("planner:month", args=[2026, 5]) + f"?area=&item=task-{task.pk}"
-    page = client.get(page_url)
-    assert page.status_code == 200
-    action = re.search(r'action="(/calendar/2026/5/note/[^"]*)"', page.text).group(1)
-    assert "item=" not in action and "day=" not in action
-    saved = client.post(
-        action,
-        {"note-submission_key": str(uuid4()), "note-body": "Synthetic note"},
-    )
-    assert saved.status_code == 302
-    assert saved["Location"] == f"{reverse('planner:month', args=[2026, 5])}?area="
-    reopened = client.get(saved["Location"])
-    assert b"<dialog" not in reopened.content
-    assert MonthNote.objects.get().body == "Synthetic note"
 
 
 @pytest.mark.parametrize(
