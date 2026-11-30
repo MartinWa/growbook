@@ -92,7 +92,11 @@ instances against the same live directory.
 For each deployment, verify that:
 
 - Existing accounts can authenticate, and deactivated accounts stay inactive.
-- Dates, titles, notes, authorship and save receipts are preserved.
+- Dates, titles, notes, authorship and save receipts are preserved. Save receipts stay
+  immutable while the record they name exists, with one deliberate exception: the
+  calendar's shared month note was removed, and the migration that dropped it deleted the
+  stored note bodies and the calendar receipts of kind `note`, leaving the calendar's
+  receipt kind constraint accepting tasks only.
 - Crop/variety relationships, area nesting, nullable measurements and archive flags
   are preserved, including active children of archived records.
 - Crop category names, memberships (including crops in multiple categories) and

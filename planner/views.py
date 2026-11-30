@@ -1,4 +1,4 @@
-"""Calendar views: the read-only month, planned tasks and the shared month note."""
+"""Calendar views: the read-only month and planned tasks."""
 
 from datetime import date
 
@@ -16,7 +16,7 @@ from core.forms import DeleteForm, form_error, valid_post
 from diary.models import DiaryLink
 
 from . import queries, services
-from .forms import CalendarFilterForm, MonthNoteForm, TaskActionForm, TaskForm, parse_link
+from .forms import CalendarFilterForm, TaskActionForm, TaskForm, parse_link
 from .models import PlannedTask
 
 RESULTS_ID = "calendar-results"
@@ -45,7 +45,7 @@ def _active_filters(request, form, year, month):
             selected = form.cleaned_data.get(name)
             display = field.label_from_instance(selected) if selected is not None else chosen[0]
         remaining = request.GET.copy()
-        for key in (name, "item", "day"):
+        for key in (name, "item", "day", "from"):
             remaining.pop(key, None)
         query = remaining.urlencode()
         chips.append(
@@ -67,7 +67,7 @@ def _task_url(task):
     return f"{_month_url(task.display_day)}?item=task-{task.pk}"
 
 
-def _month_page(request, year, month, *, note_form=None, status=200):
+def _month_page(request, year, month):
     """The month page and its HTMX partial share this one context."""
     today = timezone.localdate()
     if not queries.year_is_valid(year, today) or not queries.month_is_valid(month):
@@ -86,12 +86,20 @@ def _month_page(request, year, month, *, note_form=None, status=200):
         if day is None:
             raise Http404
     context = queries.month_context(
-        year, month, today=today, filters=form.values, address=address, day=day
+        year,
+        month,
+        today=today,
+        filters=form.values,
+        address=address,
+        day=day,
+        # A side-column row names the surface it was read on, so its link resolves
+        # against the labels that row listed rather than the filtered grid's.
+        address_from="overview" if request.GET.get("from") == "overview" else None,
     )
     if address is not None and context["panel"] is None:
         raise Http404
     close_query = request.GET.copy()
-    for key in ("item", "day"):
+    for key in ("item", "day", "from"):
         close_query.pop(key, None)
     close_url = reverse("planner:month", args=[year, month])
     if close_query:
@@ -106,30 +114,12 @@ def _month_page(request, year, month, *, note_form=None, status=200):
                     "completed_on": today,
                 }
             )
-    if note_form is None:
-        note = context["month_note"]
-        # A prefix keeps the note fields' ids unique beside the panel's task form.
-        note_form = MonthNoteForm(
-            prefix="note",
-            initial={
-                "body": note.body if note else "",
-                "expected_updated_at": note.updated_at if note else None,
-            },
-        )
-    # The note belongs to the month; carrying item/day would reopen a dismissed panel.
-    note_parameters = request.GET.copy()
-    for key in ("item", "day"):
-        note_parameters.pop(key, None)
-    note_query = note_parameters.urlencode()
-    note_action = reverse("planner:note", args=[year, month])
     context.update(
         {
             "form": form,
             "results_id": RESULTS_ID,
             "clear_filters_url": reverse("planner:month", args=[year, month]),
             "active_filters": _active_filters(request, form, year, month),
-            "note_form": note_form,
-            "note_action": f"{note_action}?{note_query}" if note_query else note_action,
             "new_task_url": (
                 f"{reverse('planner:task-new', args=[year, month])}"
                 f"?date={context['new_task_date'].isoformat()}"
@@ -144,7 +134,6 @@ def _month_page(request, year, month, *, note_form=None, status=200):
         request,
         "planner/_month_results.html" if partial else "planner/month.html",
         context,
-        status=status,
     )
 
 
@@ -153,7 +142,7 @@ def current_month(request):
     today = timezone.localdate()
     url = reverse("planner:month", args=[today.year, today.month])
     query = request.GET.copy()
-    for key in ("item", "day"):
+    for key in ("item", "day", "from"):
         query.pop(key, None)
     if query:
         url = f"{url}?{query.urlencode()}"
@@ -420,43 +409,3 @@ def task_delete(request, pk):
                 return redirect(_month_url(record.display_day))
         return render(request, "planner/task_delete.html", context, status=status)
     return render(request, "planner/task_delete.html", context)
-
-
-@require_http_methods(["GET", "POST"])
-def note_save(request, year, month):
-    _valid_month(year, month)
-    month_url = reverse("planner:month", args=[year, month], query=request.GET)
-    # Failed POSTs render the month here; relative item and language links use GET.
-    if request.method == "GET":
-        return redirect(month_url)
-    form = MonthNoteForm(request.POST, prefix="note")
-    status = 422
-    if valid_post(request, form):
-        try:
-            result = services.save_month_note(
-                actor=request.user,
-                year=year,
-                month=month,
-                body=form.cleaned_data["body"],
-                submission_key=form.cleaned_data["submission_key"],
-                expected_updated_at=form.cleaned_data.get("expected_updated_at"),
-            )
-        except services.PlannerConflict as exc:
-            form_error(form, exc)
-            status = 409
-        except ValidationError as exc:
-            form_error(form, exc)
-        except OperationalError:
-            form.add_error(
-                None,
-                _(
-                    "The note could not be saved. "
-                    "Keep this page open and retry the same submission."
-                ),
-            )
-            status = 503
-        else:
-            saved = _("Note already saved.") if result.replayed else _("Note saved.")
-            messages.success(request, saved)
-            return redirect(month_url)
-    return _month_page(request, year, month, note_form=form, status=status)

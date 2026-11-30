@@ -1,5 +1,6 @@
+{# item_link, when set, is the row's own address: the side column adds its origin to it. #}
 <article class="calendar-item">
-  <a class="calendar-item-title"{% if in_cell %} id="{{ item.element_id }}"{% endif %} href="{% if panel_link %}{% querystring item=item.item_param day=None %}{% else %}{{ item.primary_url }}{% endif %}">
+  <a class="calendar-item-title"{% if anchor_id %} id="{{ anchor_id }}"{% endif %} href="{% if item_link %}{{ item_link }}{% elif panel_link %}{% querystring item=item.item_param day=None from=None %}{% else %}{{ item.primary_url }}{% endif %}">
     {% if in_cell %}{% for symbol in item.kind_icons %}<svg class="icon calendar-item-icon" aria-hidden="true" focusable="false"><use href="#{{ symbol }}"/></svg>{% endfor %}{% endif %}
     {% if in_cell and item.state_label %}<span class="visually-hidden">{{ item.state_label }}</span>{% endif %}
     {% if in_cell %}{% for label in item.kind_labels %}<span class="visually-hidden">{{ label }}</span>{% endfor %}{% endif %}

@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from core.admin import ReadOnlyAdmin
 
-from .models import MonthNote, PlannedTask, PlannerSubmission, TaskLink
+from .models import PlannedTask, PlannerSubmission, TaskLink
 
 
 @admin.register(PlannedTask)
@@ -19,12 +19,7 @@ class TaskLinkAdmin(ReadOnlyAdmin):
     list_select_related = ["task", "area", "crop", "variety", "planting"]
 
 
-@admin.register(MonthNote)
-class MonthNoteAdmin(ReadOnlyAdmin):
-    list_display = ["year", "month", "updated_at"]
-
-
 @admin.register(PlannerSubmission)
 class PlannerSubmissionAdmin(ReadOnlyAdmin):
-    list_display = ["key", "kind", "author", "task", "note", "created_at"]
-    list_select_related = ["author", "task", "note"]
+    list_display = ["key", "kind", "author", "task", "created_at"]
+    list_select_related = ["author", "task"]

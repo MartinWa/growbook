@@ -16,7 +16,7 @@ from diary.models import DiaryEntry, DiaryEntryEvent, DiaryLink
 from garden.models import GrowingArea, PlantingEvent
 from garden.queries import descendant_ids
 
-from .models import MonthNote, PlannedTask, TaskLink
+from .models import PlannedTask, TaskLink
 
 FIRST_YEAR = 2000
 EXCERPT_LENGTH = 80
@@ -266,6 +266,11 @@ class CalendarItem:
         return f"calendar-item-{self.item_param}"
 
     @property
+    def overview_element_id(self):
+        """The overview row's own id, so one label can be linked from two places."""
+        return f"calendar-overview-item-{self.item_param}"
+
+    @property
     def entry_note(self):
         return self.entry.body.strip() if self.entry is not None else ""
 
@@ -513,25 +518,32 @@ def weekday_names():
     return [date_format(base + timedelta(days=offset), "D") for offset in range(7)]
 
 
-def _panel(year, month, items, address=None, day=None):
+def _panel(items, unfiltered, address=None, day=None, address_from=None):
     """One opened item outranks one opened day, and both are rendered server-side.
 
-    The shown month is resolved first, so a panel agrees with the label that was
-    selected. A shared link whose item the filters hide still opens, from the
-    unfiltered month, rather than appearing to show nothing.
+    A link names the labels of the surface it was read on: an overview row lists the
+    unfiltered month, so it resolves there even when the filters would have shown that
+    record differently or not at all, while the grid's own link resolves against the
+    filtered labels first. Both fall back to the other list rather than appearing to
+    show nothing.
     """
     if address is not None:
-        item = find_item(items, *address)
-        if item is None:
-            item = find_item(month_items(year, month), *address)
+        sources = (unfiltered, items) if address_from == "overview" else (items, unfiltered)
+        item = None
+        for source in sources:
+            item = find_item(source, *address)
+            if item is not None:
+                break
         if item is None:
             return None
+        opened_from_overview = address_from == "overview"
         return {
             "kind": "item",
             "item": item,
             "date_value": item.day,
             "date_label": date_format(item.day, "l j F Y"),
-            "return_focus": item.element_id,
+            "return_focus": item.overview_element_id if opened_from_overview else item.element_id,
+            "overview_open": opened_from_overview,
         }
     if day is not None:
         return {
@@ -545,11 +557,16 @@ def _panel(year, month, items, address=None, day=None):
     return None
 
 
-def month_context(year, month, *, today=None, filters=None, address=None, day=None):
+def month_context(
+    year, month, *, today=None, filters=None, address=None, day=None, address_from=None
+):
     today = today or timezone.localdate()
     filters = filters or {}
     start, _ = month_bounds(year, month)
     items = month_items(year, month, **filters)
+    # One unfiltered build serves the side column and the panel's fallback, and an
+    # unfiltered month is the same list twice, so it is never built twice.
+    unfiltered = items if not any(filters.values()) else month_items(year, month)
     by_day = defaultdict(list)
     for value in items:
         by_day[value.day].append(value)
@@ -582,8 +599,10 @@ def month_context(year, month, *, today=None, filters=None, address=None, day=No
         "previous_year_label": date_format(date(year - 1, month, 1), "F Y")
         if year - 1 >= FIRST_YEAR
         else "",
-        "month_note": MonthNote.objects.filter(year=year, month=month).first(),
+        # The side column reads the same labels unfiltered: one placement rule, so a day
+        # cell and the overview never disagree about what happened.
+        "overview_items": unfiltered,
         "vignette": f"images/calendar/{calendar.month_name[month].lower()}.webp",
         "new_task_date": today if (today.year, today.month) == (year, month) else start,
-        "panel": _panel(year, month, items, address, day),
+        "panel": _panel(items, unfiltered, address, day, address_from),
     }

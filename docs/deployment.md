@@ -235,6 +235,11 @@ and discards its values without creating crop categories. Preserve any values yo
 before upgrading, and keep the verified pre-upgrade backup. Migrated cycles get an initial
 status that can be corrected through **Edit cycle**.
 
+The month-note migration removes the shared **Month note** that earlier releases kept in
+the calendar's side column, and it deletes the stored note bodies and their save receipts
+as it runs, without asking. Copy anything you want to keep out of **Month note** before
+you stop the container; the pre-upgrade backup preserves it until you go back to it.
+
 ```sh
 docker compose build growbook
 docker compose stop growbook

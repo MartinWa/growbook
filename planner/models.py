@@ -1,4 +1,4 @@
-"""Planned tasks, their links and one shared note per month."""
+"""Planned tasks and the links between them and the garden."""
 
 from uuid import uuid4
 
@@ -146,32 +146,8 @@ class TaskLink(ValidatedModel):
         return str(self.target)
 
 
-class MonthNote(ValidatedModel):
-    """The one note shared by everyone who reads a month."""
-
-    year = models.PositiveIntegerField(_("Year"))
-    month = models.PositiveSmallIntegerField(_("Month"))
-    body = models.TextField(_("Note"), blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["-year", "-month"]
-        verbose_name = _("Month note")
-        verbose_name_plural = _("Month notes")
-        constraints = [
-            models.UniqueConstraint(fields=["year", "month"], name="month_note_unique_month"),
-            models.CheckConstraint(
-                condition=Q(month__gte=1, month__lte=12), name="month_note_month_range"
-            ),
-        ]
-
-    def __str__(self):
-        return f"{self.year}-{self.month:02d}"
-
-
 class PlannerSubmission(ValidatedModel):
-    """Immutable task/note receipts, retaining deleted-target tombstones."""
+    """Immutable task receipts, retaining deleted-target tombstones."""
 
     key = models.UUIDField(primary_key=True, editable=False)
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
@@ -180,24 +156,11 @@ class PlannerSubmission(ValidatedModel):
     task = models.ForeignKey(
         PlannedTask, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
-    note = models.ForeignKey(
-        MonthNote, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
-    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         verbose_name = _("Calendar submission")
         verbose_name_plural = _("Calendar submissions")
         constraints = [
-            models.CheckConstraint(
-                condition=Q(task__isnull=True) | Q(note__isnull=True),
-                name="planner_receipt_one_target",
-            ),
-            models.CheckConstraint(
-                condition=Q(kind="task") | Q(kind="note"), name="planner_receipt_kind"
-            ),
+            models.CheckConstraint(condition=Q(kind="task"), name="planner_receipt_kind"),
         ]
-
-    @property
-    def target(self):
-        return self.task if self.kind == "task" else self.note

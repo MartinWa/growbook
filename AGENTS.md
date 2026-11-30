@@ -134,6 +134,12 @@ Version-pinned non-application tooling matching the container and CI (ruff, uv
 lockfile operations, pnpm stylesheet builds) may run on the host. Tests use real
 file-backed SQLite/WAL, not an in-memory substitute for contention.
 
+Test invocations share the development state volume, so stop the service and leave no
+`compose run` container behind before starting a suite: a run whose CLI was interrupted
+keeps its container alive, collides with the next run, and reports mass failures that say
+nothing about the code. Run one suite at a time, and prefer the one test file you changed
+while iterating.
+
 Run the full [browser suite](docs/development.md#browser-tests) when requested, to confirm
 Playwright works locally, or when interactive changes need regression coverage. Reuse
 instructions already read in the current conversation. Cover the behaviors listed in

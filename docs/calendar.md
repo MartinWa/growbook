@@ -99,24 +99,30 @@ Task forms recover unsaved writing after reloads and language changes as describ
 
 ## This time last year
 
-The side column lists the same month one year earlier: planting events, observations,
-tasks and any paired items, each linking to its record. It follows the active filters,
-and a task appears on the day it was completed. **Add to this year** opens the same task
-form with the previous year's title, note, link and day; the date is always yours to
-choose, and saving creates an ordinary task in the shown month. Nothing is copied into
-the current year automatically.
+The side column's first panel lists the same month one year earlier: planting events,
+observations, tasks and any paired items, each linking to its record. It follows the
+active filters, and a task appears on the day it was completed. **Add to this year** opens
+the same task form with the previous year's title, note, link and day; the date is always
+yours to choose, and saving creates an ordinary task in the shown month. Nothing is copied
+into the current year automatically.
 
 An observation copies its planting link, or its sole area, crop or variety link. Several
 non-planting tags leave the task unlinked so you can choose the record yourself.
 
-## Month note
+## Monthly overview
 
-Below **This time last year** is one shared note for the shown month. It is saved with
-**Save note** and is visible to everyone who reads that month. A note saved in two tabs,
-or a first note that appears while the form is open, is not overwritten: the save explains
-that the note changed and keeps the text you wrote, so nothing is lost while you reload
-to read the newer note. Changing a filter or moving to another month reloads the side
-column too, so save a note before you leave the month.
+Below **This time last year** is **Monthly overview**, collapsed until you open it: the
+shown month's planting events, tasks and the observations you chose to show, in date
+order, each on its own day and each opening the same panel as the grid. It lists the same
+labels the grid does: an observation and the event it recorded share one row, and a task
+you tick appears on the day you did it. It is a quick read of the month rather than a
+complete archive. It lists observations only when they are marked **Show in calendar**,
+exactly as the grid does, and it says so above its list. It also ignores the active
+filters, so the whole month stays readable while the grid narrows, and an item opened from
+it keeps the filters you chose: it opens the label the overview listed, stays expanded, and
+returns focus to its row when you close the panel.
+
+A month with nothing recorded or planned states that instead of showing an empty list.
 
 ## Month pictures
 
@@ -127,5 +133,5 @@ assistive technology. The pictures are original artwork made for GrowBook.
 ## Read-only records
 
 Planting events and diary observations are written where they belong: in
-[Plantings](plantings.md) and [Diary](diary.md). The calendar edits only its own tasks and
-notes, and the panel links every other item to its record.
+[Plantings](plantings.md) and [Diary](diary.md). The calendar edits only its own tasks,
+and the panel links every other item to its record.

@@ -1,4 +1,4 @@
-"""Overlapping calendar writes: one receipt per submission and one note per month."""
+"""Overlapping calendar writes: one receipt per submission and one task per save."""
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +10,7 @@ from django.db import close_old_connections, connection
 
 from core.models import User
 from planner import services
-from planner.models import MonthNote, PlannedTask, PlannerSubmission
+from planner.models import PlannedTask, PlannerSubmission
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -45,32 +45,3 @@ def test_simultaneous_same_key_task_retries_create_one_task(user):
     assert sorted(result.replayed for result in results) == [False, True]
     assert PlannedTask.objects.count() == 1
     assert PlannerSubmission.objects.filter(key=key).count() == 1
-
-
-def test_simultaneous_first_note_saves_keep_one_note_and_no_lost_text(user):
-    start = threading.Barrier(2)
-
-    def save(body):
-        start.wait(timeout=10)
-        return services.save_month_note(
-            actor=User.objects.get(pk=user.pk),
-            year=2026,
-            month=5,
-            body=body,
-            submission_key=uuid4(),
-        )
-
-    outcomes = []
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [
-            executor.submit(worker, lambda text=body: save(text)) for body in ("First", "Second")
-        ]
-        for future in futures:
-            try:
-                outcomes.append(future.result(timeout=20))
-            except services.PlannerConflict as exc:
-                outcomes.append(exc)
-    assert MonthNote.objects.count() == 1
-    assert sum(isinstance(outcome, services.PlannerConflict) for outcome in outcomes) == 1
-    saved = next(outcome for outcome in outcomes if not isinstance(outcome, Exception))
-    assert MonthNote.objects.get().body == saved.note.body

@@ -1,5 +1,5 @@
 {% load i18n %}
-<div id="{{ results_id }}" class="calendar-results" data-calendar-navigation-query="{% querystring item=None day=None %}">
+<div id="{{ results_id }}" class="calendar-results" data-calendar-navigation-query="{% querystring item=None day=None from=None %}">
   <div class="calendar-columns">
     <div class="calendar-main">
       {% include 'components/filter_chips.html' %}
@@ -20,10 +20,10 @@
               </h2>
               {% if value.items %}
               <ul class="calendar-items">
-                {% for item in value.items|slice:cell_limit %}<li>{% include 'planner/_item.html' with item=item panel_link=True in_cell=True %}</li>{% endfor %}
+                {% for item in value.items|slice:cell_limit %}<li>{% include 'planner/_item.html' with item=item panel_link=True in_cell=True anchor_id=item.element_id %}</li>{% endfor %}
               </ul>
               {% if value.items|length > cell_limit %}
-              <a class="calendar-more" id="calendar-more-{{ value.day|date:'j' }}" href="{% querystring day=value.day.day item=None %}">{% blocktranslate with number=value.hidden_count %}+{{ number }} more{% endblocktranslate %}</a>
+              <a class="calendar-more" id="calendar-more-{{ value.day|date:'j' }}" href="{% querystring day=value.day.day item=None from=None %}">{% blocktranslate with number=value.hidden_count %}+{{ number }} more{% endblocktranslate %}</a>
               {% endif %}
               {% endif %}
             </td>
@@ -50,20 +50,23 @@
         <p class="field-help">{% translate 'Nothing recorded in this month a year ago.' %}</p>
         {% endif %}
       </section>
-      <section class="calendar-card" aria-labelledby="calendar-note-title">
-        <details class="calendar-note"{% if note_form.errors or not month_note %} open{% endif %}>
-          <summary><h2 id="calendar-note-title" class="calendar-side-title">{% translate 'Month note' %}</h2><span class="filter-arrow" aria-hidden="true"></span></summary>
-          {% if month_note.body %}<div class="calendar-note-text">{{ month_note.body|linebreaks }}</div>{% endif %}
-          <form class="calendar-note-form" method="post" action="{{ note_action }}">
-            {% csrf_token %}
-            {{ note_form.submission_key }}{{ note_form.expected_updated_at }}
-            {% include 'planner/form_errors.html' with form=note_form %}
-            <div class="field">
-              {{ note_form.body.label_tag }}{{ note_form.body }}
-            </div>
-            <p class="field-help">{% translate 'One note is shared by everyone who reads this month.' %}</p>
-            <div class="form-actions"><button class="btn btn-outline" type="submit">{% translate 'Save note' %}</button></div>
-          </form>
+      <section class="calendar-card" aria-labelledby="calendar-overview-title">
+        <details class="calendar-overview"{% if panel.overview_open %} open{% endif %}>
+          <summary><h2 id="calendar-overview-title" class="calendar-side-title">{% translate 'Monthly overview' %}</h2><span class="filter-arrow" aria-hidden="true"></span></summary>
+          <p class="field-help">{% translate 'Diary observations appear here only when they are marked Show in calendar, as in the grid.' %}</p>
+          {% if overview_items %}
+          <ul class="calendar-overview-items">
+            {% for item in overview_items %}
+            <li>
+              <time class="calendar-overview-day" datetime="{{ item.day|date:'Y-m-d' }}">{{ item.day|date:'j M' }}</time>
+              {% querystring item=item.item_param day=None from='overview' as row_link %}
+              {% include 'planner/_item.html' with item=item in_cell=True anchor_id=item.overview_element_id item_link=row_link %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="field-help">{% translate 'Nothing recorded or planned in this month.' %}</p>
+          {% endif %}
         </details>
       </section>
     </aside>
