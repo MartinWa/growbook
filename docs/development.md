@@ -268,7 +268,9 @@ Secondary controls use `--color-control-border` and `--color-control-hover`;
 `--color-shadow-ink` supplies the notebook and floating-menu shadows.
 
 Page headings use regular, upright Barlow Condensed, uppercase presentation and responsive
-sizing from roughly 36 to 56 px at the default text size. The
+sizing from roughly 36 to 56 px at the default text size. The face is served as WOFF2 with the
+TTF as its fallback, and `base.html` preloads it ahead of the stylesheet so the heading is not
+painted in the fallback while it arrives. The
 [font's license and pinned source](../third_party/barlow-condensed/README.md) are retained
 with the application. Spacing uses Tailwind's quarter-rem steps. `--radius-selector`,
 `--radius-field` and `--radius-box` set the small, medium and large radii. The base font is

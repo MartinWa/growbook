@@ -59,6 +59,26 @@ def test_month_vignettes_are_committed_webp_within_budget():
             assert image.size == (1200, 600), name
 
 
+def test_the_heading_font_is_preloaded_and_served_as_woff2():
+    """The heading font is fetched before the stylesheet can reveal it, in the smaller format."""
+    page = (ROOT / "templates" / "base.html").read_text(encoding="utf-8")
+    preload = 'rel="preload"'
+    assert preload in page
+    assert "fonts/barlow-condensed-regular.woff2" in page
+    assert 'as="font"' in page and 'type="font/woff2"' in page
+    # A font fetch is a CORS fetch even on the same origin, so the attribute decides reuse.
+    assert "crossorigin" in page
+    # The preload must come before the stylesheet, which is the only other place the URL
+    # appears; after it the browser would already be parsing CSS before the fetch starts.
+    assert page.index(preload) < page.index("css/app.css")
+    css = (ROOT / "assets" / "app.css").read_text(encoding="utf-8")
+    assert css.index("barlow-condensed-regular.woff2") < css.index("barlow-condensed-regular.ttf")
+    woff2 = ROOT / "static" / "fonts" / "barlow-condensed-regular.woff2"
+    ttf = ROOT / "static" / "fonts" / "barlow-condensed-regular.ttf"
+    assert woff2.exists() and ttf.exists()
+    assert woff2.stat().st_size < ttf.stat().st_size
+
+
 def test_vendored_htmx_matches_its_documented_checksum():
     notice = (ROOT / "third_party" / "htmx" / "README.md").read_text(encoding="utf-8")
     expected = re.search(r"Script SHA-256: `([0-9a-f]{64})`", notice).group(1)

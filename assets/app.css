@@ -64,12 +64,16 @@
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* WOFF2 first: a third of the bytes, and the face every current browser takes. The TTF
+   stays beside it as the pinned upstream artifact and the fallback for anything older. */
 @font-face {
   font-family: "Barlow Condensed";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("../fonts/barlow-condensed-regular.ttf") format("truetype");
+  src:
+    url("../fonts/barlow-condensed-regular.woff2") format("woff2"),
+    url("../fonts/barlow-condensed-regular.ttf") format("truetype");
 }
 
 @layer base {
