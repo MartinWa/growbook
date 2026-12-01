@@ -260,12 +260,10 @@ def test_apple_hdr_library_photo_saves_from_the_edit_form(
     assert image.evaluate("image => [image.naturalWidth, image.naturalHeight]") == [80, 60]
 
 
-def test_the_heading_font_arrives_as_woff2_before_the_first_paint(page, live_server, user):
+def test_the_heading_font_is_preloaded_and_downloaded_as_woff2(page, live_server, user):
     login(page, live_server, user, "en")
     page.goto(live_server.url + "/")
-    # The stylesheet is the only place the face is declared, so a font request that starts
-    # before it is parsed is what keeps the heading out of the fallback.
-    preload = page.locator('link[rel="preload"][as="font"]')
+    preload = page.locator('head > link[rel="preload"][as="font"]')
     expect(preload).to_have_attribute("type", "font/woff2")
     expect(preload).to_have_attribute("href", "/static/fonts/barlow-condensed-regular.woff2")
     page.wait_for_function("() => document.fonts.status === 'loaded'")
@@ -273,7 +271,7 @@ def test_the_heading_font_arrives_as_woff2_before_the_first_paint(page, live_ser
     heading = page.locator("h1").first
     assert "Barlow Condensed" in heading.evaluate("node => getComputedStyle(node).fontFamily")
     fetched = page.evaluate("performance.getEntriesByType('resource').map((entry) => entry.name)")
-    # The fallback TTF stays in the stylesheet but is never downloaded by a current browser.
+    # A successful WOFF2 load skips the TTF fallback.
     assert [name for name in fetched if name.endswith("barlow-condensed-regular.woff2")]
     assert not [name for name in fetched if name.endswith("barlow-condensed-regular.ttf")]
 

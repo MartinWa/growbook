@@ -1,2 +1,10 @@
 {% load static %}
-{% if vignette %}<div class="calendar-vignette-cell"><img class="calendar-vignette" src="{% static vignette %}" alt="" aria-hidden="true" width="1200" height="600" decoding="async"></div>{% endif %}
+{% if vignette %}
+<picture class="calendar-vignette-cell">
+  {# Match the CSS breakpoint and use a transparent pixel on narrow screens. #}
+  <source media="(width > 950px)" srcset="{% static vignette %}" type="image/webp">
+  <img class="calendar-vignette"
+       src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="
+       alt="" aria-hidden="true" width="1200" height="600" decoding="async">
+</picture>
+{% endif %}

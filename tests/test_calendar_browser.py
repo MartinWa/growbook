@@ -402,6 +402,8 @@ def test_the_month_vignette_is_decorative_and_desktop_only(browser_endpoint, liv
         login(page, live_server, user, "en")
         page.goto(live_server.url + month_url())
         expect(page.locator(".calendar-vignette")).to_be_hidden()
+        fetched = page.evaluate("performance.getEntriesByType('resource').map(entry => entry.name)")
+        assert not any("/static/images/calendar/" in name for name in fetched)
 
 
 def test_the_picture_holds_its_frame_when_the_controls_wrap(browser_endpoint, live_server, user):

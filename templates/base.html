@@ -9,8 +9,7 @@
   <title>{% block title %}GrowBook{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}">
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'icons/apple-touch-icon.png' %}">
-  {# Before the stylesheet: the browser only learns about the face from the CSS, and this
-     keeps the heading from being painted in the fallback while the font is fetched. #}
+  {# Start fetching the heading font before the stylesheet references it. #}
   <link rel="preload" href="{% static 'fonts/barlow-condensed-regular.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
   <script src="{% static 'js/htmx-2.0.11.min.js' %}" defer></script>
