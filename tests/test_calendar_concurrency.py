@@ -123,3 +123,76 @@ def test_simultaneous_ticks_of_one_planting_start_the_cycle_once_and_leave_the_e
     assert all(
         task.completed_on for task in PlannedTask.objects.filter(pk__in=[t.pk for t in tasks])
     )
+
+
+def test_a_tick_whose_event_was_edited_meanwhile_records_the_day_once_on_a_retry(user, monkeypatch):
+    """The tick's own version check cannot cover a save that lands after its read.
+
+    Such a link fails, so the tick keeps no receipt and the same submission is sent again.
+    The edited note must survive that retry, and the completion day must reach the event
+    once, on the day the tick began with.
+    """
+    from garden.models import PlantingEvent
+    from garden.services import (
+        create_crop,
+        create_planting,
+        create_planting_event,
+        edit_planting_event,
+    )
+
+    crop = create_crop(actor=user, name="Synthetic tomato").record
+    planting = create_planting(actor=user, crop=crop, start_year=2026).record
+    event = create_planting_event(
+        actor=user,
+        planting=planting,
+        kind="sowing",
+        planned_date=date(2026, 5, 12),
+        note="Before the tick",
+    ).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic edited event",
+        links=(("event", event.pk),),
+    ).task
+    key = uuid4()
+    original = services._tick_link
+
+    def edit_the_note_first(**kwargs):
+        # The form left open in another tab, saved between the tick's read and its write.
+        edit_planting_event(
+            actor=User.objects.get(pk=user.pk),
+            pk=event.pk,
+            planting=planting.pk,
+            kind=event.kind,
+            planned_date=event.planned_date,
+            note="Edited meanwhile",
+            expected_updated_at=PlantingEvent.objects.get(pk=event.pk).updated_at,
+        )
+        monkeypatch.setattr(services, "_tick_link", original)
+        return original(**kwargs)
+
+    monkeypatch.setattr(services, "_tick_link", edit_the_note_first)
+    values = {
+        "actor": user,
+        "pk": task.pk,
+        "completed_on": date(2026, 5, 15),
+        "submission_key": key,
+        "expected_updated_at": task.updated_at,
+    }
+    first = services.tick_task(**values)
+    # The task stands completed, the event stays planned, and nothing claims the submission.
+    assert [outcome.failed for outcome in first.outcomes] == [True]
+    assert first.replayed is False
+    assert PlannedTask.objects.get(pk=task.pk).completed_on == date(2026, 5, 15)
+    event.refresh_from_db()
+    assert (event.actual_date, event.note) == (None, "Edited meanwhile")
+    assert not PlannerSubmission.objects.filter(key=key, kind="tick").exists()
+
+    retry = services.tick_task(**values)
+    event.refresh_from_db()
+    assert (event.actual_date, event.note) == (date(2026, 5, 15), "Edited meanwhile")
+    assert [outcome.written for outcome in retry.outcomes] == [True]
+    assert PlantingEvent.objects.filter(planting=planting).count() == 1
+    assert PlannerSubmission.objects.filter(key=key, kind="tick").count() == 1
+    assert PlannedTask.objects.get(pk=task.pk).completed_on == date(2026, 5, 15)

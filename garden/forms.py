@@ -610,7 +610,10 @@ class PlantingEventForm(forms.Form):
         queryset=GrowingArea.objects.none(),
         required=False,
         empty_label=_("Unassigned area"),
-        help_text=_("Recording an area here also changes the planting's current area."),
+        help_text=_(
+            "Recording an area here changes the planting's current area once the event is "
+            "recorded as done."
+        ),
     )
     note = forms.CharField(
         label=_("Note"), required=False, widget=forms.Textarea(attrs={"rows": 3})

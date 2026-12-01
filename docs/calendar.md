@@ -106,8 +106,10 @@ open it. Each row carries a tick, the day the task is planned for and the task i
 which opens the same panel as the grid, and a task with several links names each of them
 under the title. A tick completes the task and the record that defines it: a linked
 planting's cycle starts on that day, and a linked planting event is dated as done, in
-place, without recording a second event. Other links — a growing area, crop or variety —
-describe where the work belongs and are left unchanged.
+place, without recording a second event. Dating an event that records a growing area also
+makes that the planting's current area, and the tick's own line says so; see
+[Events](plantings.md#events). Other links — a growing area, crop or variety — describe
+where the work belongs and are left unchanged.
 
 A tick keeps a date an event already has: two tasks may link one event, and the second
 tick says the event is already recorded rather than moving it. When a task links both a
@@ -116,12 +118,14 @@ event is left alone — unless that cycle was already running from another day, 
 not record this one, so the event carries the completion instead.
 
 A tick is final. It reports one line per link, and a link that cannot be written says why
-and names the links the same tick already wrote. If a tick cannot finish at all, the
-calendar opens the task with **Finish this tick**, which resends the same submission and
-writes what the first attempt did not reach. The day the task was ticked with is kept, so a
-retry afterwards — even the next day — writes the same day to the remaining links. That
-offer belongs to the task that stopped: opening another task shows its own actions, and the
-calendar's links do not carry the unfinished tick with them. **Reopen task** clears the
+and names the links the same tick already wrote. When a link fails — because that record
+changed while the tick ran, or because it cannot be written — the calendar opens the task
+with **Finish this tick**, which resends the same submission and writes what the first
+attempt did not reach. Links a tick leaves alone on purpose, such as one whose cycle already
+records the day, are reported and need no second attempt. The day the task was ticked with is
+kept, so a retry afterwards — even the next day — writes the same day to the remaining links.
+That offer belongs to the task that stopped: opening another task shows its own actions, and
+the calendar's links do not carry the unfinished tick with them. **Reopen task** clears the
 completion day only: the cycle keeps its start and the event keeps its date, so reopening is
 not an undo.
 Ticking completes the task whatever a link reports, so a task is never left half planned.
@@ -157,12 +161,14 @@ A month with nothing recorded or planned states that instead of showing an empty
 ## Month pictures
 
 Each month has its own decorative picture in a column beside the title, the month name and
-the stacked controls, shown whole at the artwork's 2:1 ratio instead of being cropped to
-fit a band it shares with them. Every month uses the same frame, so paging never changes
-the height of the header. The browser loads the smallest of those files that is still
-sharp on the screen. The picture stays beside the controls until the phone layout, which
-hides it rather than folding it into the layout, and it carries no text for assistive
-technology. The pictures are original artwork made for GrowBook.
+the stacked controls, and no month is cropped to fit the band it shares with them. Every
+month ships the same 1200x600 frame, so paging never changes the height of the header.
+Eight of the twelve illustrations are drawn at 3:2 and appear whole: each keeps every
+pixel and sits centred in the frame with a transparent margin on the long axis. The other
+four are drawn at 2:1 and fill the frame edge to edge. The browser loads the smallest of
+those files that is still sharp on the screen. The picture stays beside the controls until
+the phone layout, which hides it rather than folding it into the layout, and it carries no
+text for assistive technology. The pictures are original artwork made for GrowBook.
 
 ## Read-only records
 

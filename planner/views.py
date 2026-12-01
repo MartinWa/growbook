@@ -85,6 +85,30 @@ def _retry_form(request, task):
     )
 
 
+def _offer_tick_retry(request, task, form, day):
+    """Send the reader to the panel that finishes this tick where it began.
+
+    A tick that wrote some links and not others keeps no receipt, so the panel offers the
+    same submission again, with the key, version and day it started from.
+    """
+    messages.error(
+        request,
+        _(
+            "The tick did not finish, so a linked record may still be missing. Finish it "
+            "below to keep the day it began with."
+        ),
+    )
+    query = urlencode(
+        {
+            "retry": form.cleaned_data["submission_key"],
+            "retry_task": task.pk,
+            "retry_version": form.cleaned_data["expected_updated_at"].isoformat(),
+            "retry_date": day.isoformat(),
+        }
+    )
+    return redirect(f"{_task_url(task)}&{query}")
+
+
 def _calendar_query(query):
     """The month's own address, without the parameters of one unfinished tick.
 
@@ -441,6 +465,9 @@ def _action(request, pk, *, complete):
                     messages.success(request, outcome.message)
                 else:
                     messages.info(request, outcome.message)
+            if any(outcome.failed for outcome in result.outcomes):
+                # The task now stands completed, so its own month is where the offer is read.
+                return _offer_tick_retry(request, result.task, form, day)
         else:
             result = services.reopen_task(
                 actor=request.user,
@@ -457,24 +484,8 @@ def _action(request, pk, *, complete):
     except OperationalError:
         fresh = PlannedTask.objects.filter(pk=record.pk).first() or record
         if complete:
-            # The tick stopped partway. Its panel offers the same submission again, carrying
-            # the key, version and day it began with, so finishing it keeps that day.
-            messages.error(
-                request,
-                _(
-                    "The tick did not finish, so a linked record may still be missing. Finish "
-                    "it below to keep the day it began with."
-                ),
-            )
-            retry = urlencode(
-                {
-                    "retry": form.cleaned_data["submission_key"],
-                    "retry_task": record.pk,
-                    "retry_version": form.cleaned_data["expected_updated_at"].isoformat(),
-                    "retry_date": day.isoformat(),
-                }
-            )
-            return redirect(f"{_task_url(fresh)}&{retry}")
+            # The tick stopped partway, and a record reached before the stop is kept.
+            return _offer_tick_retry(request, fresh, form, day)
         messages.error(
             request,
             _("The change could not be completed. Reload the calendar and try again."),

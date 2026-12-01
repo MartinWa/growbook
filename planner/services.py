@@ -329,6 +329,7 @@ def _tick_event(actor, event, day, key, label):
             message=_("%(label)s: already recorded on %(date)s, so its date was kept.")
             % {"label": label, "date": _day_text(event.actual_date)},
         )
+    area_id = event.planting.area_id
     garden_events.edit_planting_event(
         actor=actor,
         pk=event.pk,
@@ -340,6 +341,14 @@ def _tick_event(actor, event, day, key, label):
         submission_key=uuid5(key, f"event-{event.pk}"),
         expected_updated_at=event.updated_at,
     )
+    if event.area_id is not None and event.area_id != area_id:
+        # Dating a planned event is what realises the area that event recorded.
+        return TickOutcome(
+            label,
+            written=True,
+            message=_("%(label)s: event dated %(date)s, and the planting moved to %(area)s.")
+            % {"label": label, "date": _day_text(day), "area": event.area.name},
+        )
     return TickOutcome(
         label,
         written=True,
@@ -489,7 +498,8 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
     writes. Every linked record is written through its own writer with a key derived from
     this one, so a retried tick replays what it already wrote; those writers cannot share
     one transaction, so the links are applied one at a time and each reports its own
-    outcome.
+    outcome. That receipt is written only once every link reached its record, so a
+    submission that left one unrecorded can be sent again and writes the rest.
     """
     _outside_transaction(actor)
     version = receipts.version_token(expected_updated_at)
@@ -549,25 +559,32 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
                 records_day.add(cycle.pk)
                 if outcome.written:
                     started_now.add(cycle.pk)
+    failed = any(outcome.failed for outcome in outcomes.values())
     replayed = True
-    with transaction.atomic(), validated_write():
-        _active_actor(actor)
-        if _receipt(key, actor, "tick", fingerprint) is None:
-            replayed = False
-            try:
-                with transaction.atomic():
-                    receipt = PlannerSubmission(
-                        key=key,
-                        author=actor,
-                        kind="tick",
-                        payload_sha256=fingerprint,
-                        task_id=task_id,
-                    )
-                    receipt.full_clean()
-                    receipt.save()
-            except IntegrityError:
-                # A concurrent request with this key claimed it first; its writes replay here.
-                replayed = True
+    if failed:
+        # A tick that left a link unrecorded keeps no receipt, so the same submission still
+        # reaches the record the first attempt missed. The task's own completion receipt is
+        # what tells a resumption from a first attempt.
+        replayed = resumption is not None
+    else:
+        with transaction.atomic(), validated_write():
+            _active_actor(actor)
+            if _receipt(key, actor, "tick", fingerprint) is None:
+                replayed = False
+                try:
+                    with transaction.atomic():
+                        receipt = PlannerSubmission(
+                            key=key,
+                            author=actor,
+                            kind="tick",
+                            payload_sha256=fingerprint,
+                            task_id=task_id,
+                        )
+                        receipt.full_clean()
+                        receipt.save()
+                except IntegrityError:
+                    # A concurrent request with this key claimed it first; its writes replay here.
+                    replayed = True
     return TickResult(
         completed.task, replayed=replayed, outcomes=tuple(outcomes[link.pk] for link in links)
     )
