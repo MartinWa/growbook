@@ -37,8 +37,7 @@ def write_event(values, pk=None, expected_updated_at=None, planting_expected_upd
         setattr(record, field, value)
     # The planting follows an event's area once that event is recorded as done: the save that
     # supplies the actual date, or records the area beside it, realises the area. Editing an
-    # older event keeps the planting where it is now, and its stored area needs no new
-    # eligibility check.
+    # older event keeps the planting where it is now.
     records_area = "area_id" in values and record.area_id != previous_area_id
     if records_area:
         validate_area_assignment(record.area_id, previous_area_id)
@@ -50,6 +49,10 @@ def write_event(values, pk=None, expected_updated_at=None, planting_expected_upd
         and record.area_id != owner.area_id
     )
     if moves_planting:
+        # The destination was eligible when it was planned, and the planting moves only if it
+        # still is: the area may have been archived or gained child areas since, exactly as a
+        # planting edit would refuse.
+        validate_area_assignment(record.area_id, owner.area_id)
         # A caller that names the planting version is always checked against it, and one that
         # chooses an area in the same save as the actual date must name it: that save is a
         # change to the planting, and a token left over from an older form must not overwrite

@@ -93,8 +93,9 @@ and other milestones. Each member of a batch has its own events.
   leaves the planting where it is. Ticking a task that links the event records it, so that
   moves the planting too; see [Calendar](calendar.md#to-do). Editing an older event keeps the
   planting where it is now, and earlier events keep the area they recorded. An archived area,
-  or an area with child areas, is refused as a new area for an event; clearing an event's area
-  leaves the planting's current area alone.
+  or an area with child areas, is refused both as a new area for an event and as a destination
+  the planting moves to, so one archived or subdivided after it was planned is refused when the
+  event is recorded as done. Clearing an event's area leaves the planting's current area alone.
 - Repeated event types are allowed. Events can be edited and deleted, with confirmation for
   deletion.
 - Events appear in the [calendar](calendar.md#what-appears).

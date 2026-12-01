@@ -1,6 +1,7 @@
 """Planned tasks, their links and the month they are read in."""
 
 from datetime import date
+from uuid import uuid4
 
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -11,11 +12,13 @@ from core import receipts
 from core.writes import validated_write
 from garden.models import PlantingCycle, PlantingEvent
 from garden.services import (
+    archive_area,
     create_area,
     create_crop,
     create_planting,
     create_planting_event,
     create_variety,
+    edit_planting_event,
 )
 from planner import services
 from planner.models import PlannedTask, PlannerSubmission, TaskLink
@@ -476,6 +479,52 @@ def test_ticking_two_events_of_one_planting_writes_both(user, garden):
     assert not any(outcome.failed for outcome in result.outcomes)
     planting.refresh_from_db()
     assert planting.area_id == field.pk
+
+
+def test_ticking_a_task_to_an_area_archived_since_the_plan_is_refused(user, garden):
+    """A tick moves the planting, so it checks the destination as a planting edit would."""
+    planting = garden["planting"]
+    field = create_area(actor=user, name="Synthetic field").record
+    other = create_area(actor=user, name="Synthetic border").record
+    event = create_planting_event(
+        actor=user,
+        planting=planting,
+        kind="transplant",
+        planned_date=date(2026, 5, 20),
+        area=field,
+    ).record
+    task = make_task(user, links=(("event", event.pk),))
+    key = uuid4()
+    values = {
+        "actor": user,
+        "pk": task.pk,
+        "completed_on": date(2026, 5, 15),
+        "submission_key": key,
+        "expected_updated_at": task.updated_at,
+    }
+    archive_area(actor=user, pk=field.pk)
+    first = services.tick_task(**values)
+    planting.refresh_from_db()
+    event.refresh_from_db()
+    assert first.outcomes[0].failed
+    assert "Choose an active area for a new association." in first.outcomes[0].message
+    assert (event.actual_date, planting.area_id) == (None, garden["child"].pk)
+    # The refusal keeps no tick receipt, so the same submission writes the day once the
+    # destination is corrected.
+    edit_planting_event(
+        actor=user,
+        pk=event.pk,
+        planting=planting.pk,
+        kind=event.kind,
+        planned_date=event.planned_date,
+        note=event.note,
+        area=other,
+        expected_updated_at=event.updated_at,
+    )
+    retry = services.tick_task(**values)
+    planting.refresh_from_db()
+    assert retry.outcomes[0].written
+    assert planting.area_id == other.pk
 
 
 def test_ticking_a_planting_and_its_own_event_leaves_the_event_alone(user, garden):

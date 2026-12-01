@@ -904,6 +904,71 @@ def test_planned_event_area_waits_for_the_event_to_be_recorded_as_done(client, u
     assert record.area_id == border.pk
 
 
+def test_destination_archived_since_it_was_planned_is_refused_when_the_event_is_recorded(
+    client, user, catalog
+):
+    """A plan stores its area, so eligibility is checked again by the save that moves there."""
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    record = catalog["planting"]
+    bed, border = catalog["child"], catalog["other_area"]
+    create_path = reverse("garden:event-create", args=[record.pk])
+    planned = event_payload(
+        planned_date="2027-05-01",
+        area=border.pk,
+        planting_expected_updated_at=record.updated_at.isoformat(),
+    )
+    assert client.post(create_path, planned).status_code == 302
+    record.refresh_from_db()
+    event = record.events.get(note="Synthetic milestone")
+    event_path = reverse("garden:event-edit", args=[record.pk, event.pk])
+    archive_area(actor=user, pk=border.pk)
+    done = event_payload(
+        expected_updated_at=event.updated_at.isoformat(),
+        planned_date="2027-05-01",
+        actual_date="2027-05-02",
+        area=border.pk,
+        planting_expected_updated_at=record.updated_at.isoformat(),
+    )
+    refused = client.post(event_path, done)
+    assert refused.status_code == 422
+    assert "Choose an active area for a new association." in refused.content.decode()
+    record.refresh_from_db()
+    event.refresh_from_db()
+    assert record.area_id == bed.pk and event.actual_date is None
+
+
+def test_destination_with_child_areas_since_it_was_planned_is_refused(client, user, catalog):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    record = catalog["planting"]
+    bed, border = catalog["child"], catalog["other_area"]
+    create_path = reverse("garden:event-create", args=[record.pk])
+    planned = event_payload(
+        planned_date="2027-05-01",
+        area=border.pk,
+        planting_expected_updated_at=record.updated_at.isoformat(),
+    )
+    assert client.post(create_path, planned).status_code == 302
+    record.refresh_from_db()
+    event = record.events.get(note="Synthetic milestone")
+    event_path = reverse("garden:event-edit", args=[record.pk, event.pk])
+    create_area(actor=user, name="Synthetic sub-bed", parent=border)
+    done = event_payload(
+        expected_updated_at=event.updated_at.isoformat(),
+        planned_date="2027-05-01",
+        actual_date="2027-05-02",
+        area=border.pk,
+        planting_expected_updated_at=record.updated_at.isoformat(),
+    )
+    refused = client.post(event_path, done)
+    assert refused.status_code == 422
+    assert "Choose an area without child areas for a new association." in refused.content.decode()
+    record.refresh_from_db()
+    event.refresh_from_db()
+    assert record.area_id == bed.pk and event.actual_date is None
+
+
 def test_event_area_clear_replays_and_a_stored_archived_area_still_edits(client, user, catalog):
     client.force_login(user)
     record = catalog["planting"]
