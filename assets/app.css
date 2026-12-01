@@ -1921,10 +1921,11 @@
   }
 
   /* The pager and the two buttons share one wrapping row, so a narrow header adds lines
-     under the month name rather than squeezing the picture. */
+     under the month name rather than squeezing the picture. The right end comes from the
+     button group's own auto margin, so the row needs no justify-content of its own. */
   .calendar-controls {
     grid-area: controls;
-    @apply flex min-w-0 flex-wrap items-center justify-between gap-3;
+    @apply flex min-w-0 flex-wrap items-center gap-3;
   }
 
   /* The pager is one segmented control so the row never reads as loose text links. Its
@@ -1942,9 +1943,13 @@
     @apply bg-control-hover text-base-content;
   }
 
-  /* The Filter trigger and New task share the row's right end, side by side. */
+  /* The Filter trigger and New task hold the row's right end on whichever line the row
+     wraps them onto, wrapping between themselves when one line cannot hold both. They
+     shrink inside the column: the 1fr track cannot grow, so a group that overflows it
+     paints over the picture at large text sizes. */
   .calendar-controls-end {
-    @apply flex items-center gap-2;
+    @apply flex min-w-0 flex-wrap items-center justify-end gap-2;
+    margin-inline-start: auto;
   }
 
   /* The trigger keeps its place when the filters open. The panel is a sibling of the
