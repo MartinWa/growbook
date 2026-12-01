@@ -7,7 +7,14 @@ distributed under the SIL Open Font License 1.1. The unmodified license is in
 The interface loads `static/fonts/barlow-condensed-regular.woff2` first and keeps the TTF as
 its fallback. The WOFF2 is a format-only re-encode of that same file — same glyph order, same
 names, no subsetting and no outline changes — written with `fontTools` (`flavor = "woff2"`);
-the CSS lists it first and `templates/base.html` preloads it.
+the CSS lists it first and `templates/base.html` preloads it. Changing the format makes it a
+Modified Version under the license's definitions, and the license requires a Modified Version
+to be distributed entirely under it, so the WOFF2 stays under the same SIL Open Font License
+1.1 as the TTF and the [`LICENSE`](LICENSE) here covers both. The re-encode drops the `DSIG`
+signature table and recomputes `head`; every remaining table holds the upstream font's data,
+so the outlines, metrics and names are unchanged. The `fontTools` release used was not
+recorded and a different one writes a different file, so the digest below describes this
+artifact rather than a reproducible build.
 
 Source: [Google Fonts, pinned revision](https://github.com/google/fonts/tree/5bb28733cec313b63fbd415b574b5ae35c8aa8b8/ofl/barlowcondensed).
 The upstream file is `BarlowCondensed-Regular.ttf`; only its filename is changed.
