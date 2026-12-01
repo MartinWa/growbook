@@ -431,11 +431,19 @@ git tag -a X.Y.Z -m "Release X.Y.Z"
 git push origin X.Y.Z
 ```
 
-Dependabot auto-merges use `GITHUB_TOKEN`, so GitHub does not trigger push CI for the merge
-commit. After such a merge, open **Actions → CI → Run workflow**, select `main`, and wait for
-all checks to pass before tagging. The CLI equivalent is `gh workflow run ci.yml --ref main`.
-Confirm the successful run tested the commit you will tag; if `main` advances, run CI again
-for the new commit before tagging it.
+Dependabot auto-merges with the `AUTOMERGE_TOKEN` Dependabot secret: a fine-grained token
+limited to this repository with `contents: write` and `pull requests: write`. A merge made with
+`GITHUB_TOKEN` starts no push run, so its commit reaches `main` with no qualifying CI run and
+could only be released after a manual dispatch. Actions secrets are not visible to workflows that
+Dependabot triggers, so the token belongs under Dependabot secrets; without it that job fails
+before merging. Enabling auto-merge counts as a repository write, which is why the token needs
+`contents: write` and not only `pull requests: write`.
+
+A commit on `main` can still reach the tag check with no qualifying CI run, after a merge made
+another way or a run that was cancelled. Then open **Actions → CI → Run workflow**, select
+`main`, and wait for all checks to pass before tagging. The CLI equivalent is
+`gh workflow run ci.yml --ref main`. Confirm the successful run tested the commit you will tag;
+if `main` advances, run CI again for the new commit before tagging it.
 
 From PowerShell, after the same checkout update, tag fetch and successful CI, use
 [`tools/tag_release.ps1`](../tools/tag_release.ps1):
