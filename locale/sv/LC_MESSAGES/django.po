@@ -770,8 +770,12 @@ msgstr "Välj ett giltigt händelsedatum."
 msgid "Choose a variety of the selected crop, or leave it blank."
 msgstr "Välj en sort av den valda grödan eller lämna fältet tomt."
 
-msgid "Recording an area here also changes the planting's current area."
-msgstr "En yta som anges här ändrar även odlingens aktuella yta."
+msgid ""
+"Recording an area here changes the planting's current area once the event is "
+"recorded as done."
+msgstr ""
+"En yta som anges här ändrar odlingens aktuella yta när händelsen registreras "
+"som klar."
 
 msgid "Reload the planting before changing its area."
 msgstr "Läs om odlingen innan du ändrar dess yta."
@@ -2844,6 +2848,9 @@ msgstr "Välj flera poster genom att markera dem tillsammans."
 
 msgid "%(label)s: event dated %(date)s."
 msgstr "%(label)s: händelsen daterad %(date)s."
+
+msgid "%(label)s: event dated %(date)s, and the planting moved to %(area)s."
+msgstr "%(label)s: händelsen daterad %(date)s och odlingen flyttades till %(area)s."
 
 msgid "%(label)s: cycle started on %(date)s."
 msgstr "%(label)s: odlingscykeln startades %(date)s."

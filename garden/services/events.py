@@ -32,22 +32,35 @@ def write_event(values, pk=None, expected_updated_at=None, planting_expected_upd
     if pk is not None and record.planting_id != values["planting_id"]:
         raise ValidationError({"planting": _("Choose a valid record.")})
     previous_area_id = record.area_id
+    previous_actual_date = record.actual_date
     for field, value in values.items():
         setattr(record, field, value)
-    # Only an area recorded by this save moves the planting. Editing an older event keeps
-    # the planting where it is now, and its stored area needs no new eligibility check.
+    # The planting follows an event's area once that event is recorded as done: the save that
+    # supplies the actual date, or records the area beside it, realises the area. Editing an
+    # older event keeps the planting where it is now, and its stored area needs no new
+    # eligibility check.
     records_area = "area_id" in values and record.area_id != previous_area_id
     if records_area:
         validate_area_assignment(record.area_id, previous_area_id)
-    moves_planting = records_area and record.area_id is not None and record.area_id != owner.area_id
+    realises_area = records_area or previous_actual_date is None
+    moves_planting = (
+        realises_area
+        and record.actual_date is not None
+        and record.area_id is not None
+        and record.area_id != owner.area_id
+    )
     if moves_planting:
-        # The planting write needs a fresh version; an unrelated edit does not, so a token
-        # left over from an older form never blocks changing an event's note.
-        if planting_expected_updated_at is None:
+        # A caller that names the planting version is always checked against it, and one that
+        # chooses an area in the same save as the actual date must name it: that save is a
+        # change to the planting, and a token left over from an older form must not overwrite
+        # it. A save that only realises an area the event already recorded may omit it, since
+        # the event's own version covers that write and a tick cannot read the planting first.
+        if planting_expected_updated_at is not None:
+            _current(Planting, owner.pk, planting_expected_updated_at)
+        elif records_area:
             raise ValidationError(
                 {"planting_expected_updated_at": _("Reload the planting before changing its area.")}
             )
-        _current(Planting, owner.pk, planting_expected_updated_at)
     record.full_clean()
     record.save()
     if moves_planting:

@@ -13,12 +13,14 @@ from django.utils import timezone
 
 from core import receipts
 from diary.services import create_entry
+from garden.models import PlantingEvent
 from garden.services import (
     create_area,
     create_crop,
     create_planting,
     create_planting_event,
     create_variety,
+    edit_planting_event,
 )
 from planner import services
 from planner.models import PlannedTask
@@ -682,3 +684,66 @@ def test_a_tick_that_stops_partway_is_finished_with_the_day_it_began(
     # The link the interrupted tick never reached is written with the day the tick began with.
     assert task.completed_on == date(2026, 5, 12)
     assert event.actual_date == date(2026, 5, 12)
+
+
+def test_a_tick_whose_linked_event_was_edited_is_offered_again(client, user, garden, monkeypatch):
+    """A link that fails its own version check leaves the tick unfinished, not claimed.
+
+    The panel must offer the same submission rather than report the task as already done,
+    and finishing it writes the day the tick began with.
+    """
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic edited event",
+        links=(("event", event.pk),),
+    ).task
+    original = services._tick_link
+
+    def edit_the_note_first(**kwargs):
+        stored = PlantingEvent.objects.get(pk=event.pk)
+        edit_planting_event(
+            actor=user,
+            pk=event.pk,
+            planting=garden.planting.pk,
+            kind=stored.kind,
+            planned_date=stored.planned_date,
+            note="Edited meanwhile",
+            expected_updated_at=stored.updated_at,
+        )
+        monkeypatch.setattr(services, "_tick_link", original)
+        return original(**kwargs)
+
+    monkeypatch.setattr(services, "_tick_link", edit_the_note_first)
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    key = uuid4()
+    submission = {
+        "submission_key": str(key),
+        "expected_updated_at": task.updated_at.isoformat(),
+        # A day in another month than the plan: a completed task is shown in the month it
+        # was completed in, so the offer has to open that month to find the task at all.
+        "completed_on": "2026-06-03",
+    }
+    response = client.post(reverse("planner:task-complete", args=[task.pk]), submission)
+    assert response.status_code == 302
+    assert response.url.startswith(
+        reverse("planner:month", args=[2026, 6]) + f"?item=task-{task.pk}&retry="
+    )
+    carried = parse_qs(urlparse(response.url).query)
+    assert carried["retry"] == [str(key)]
+    assert carried["retry_version"] == [task.updated_at.isoformat()]
+    assert carried["retry_date"] == ["2026-06-03"]
+    page = client.get(response.url)
+    assert page.status_code == 200
+    assert page.context["retry_form"] is not None
+    assert "Finish this tick" in page.text
+    finished = client.post(reverse("planner:task-complete", args=[task.pk]), submission)
+    assert finished.status_code == 302
+    event.refresh_from_db()
+    # The note the reader saved survives, and the day reaches the event once.
+    assert (event.actual_date, event.note) == (date(2026, 6, 3), "Edited meanwhile")
+    assert PlannedTask.objects.get(pk=task.pk).completed_on == date(2026, 6, 3)

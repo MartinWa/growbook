@@ -433,6 +433,51 @@ def test_ticking_an_event_link_dates_the_event_without_creating_another(user, ga
     assert "event dated" in result.outcomes[0].message
 
 
+def test_ticking_an_event_that_records_an_area_moves_the_planting_then(user, garden):
+    """The planned save stores the area; the tick that dates the event is what moves it."""
+    planting = garden["planting"]
+    field = create_area(actor=user, name="Synthetic field").record
+    event = create_planting_event(
+        actor=user,
+        planting=planting,
+        kind="transplant",
+        planned_date=date(2026, 5, 20),
+        area=field,
+    ).record
+    planting.refresh_from_db()
+    assert planting.area_id == garden["child"].pk
+    task = make_task(user, links=(("event", event.pk),))
+    result = tick(user, task)
+    planting.refresh_from_db()
+    event.refresh_from_db()
+    assert event.actual_date == date(2026, 5, 15)
+    assert planting.area_id == field.pk
+    assert result.outcomes[0].written
+    assert "moved to Synthetic field" in result.outcomes[0].message
+
+
+def test_ticking_two_events_of_one_planting_writes_both(user, garden):
+    """The first link dates a record and bumps the planting; the second still has to write."""
+    planting = garden["planting"]
+    field = create_area(actor=user, name="Synthetic field").record
+    sowing = create_planting_event(
+        actor=user, planting=planting, kind="sowing", planned_date=date(2026, 5, 12)
+    ).record
+    transplant = create_planting_event(
+        actor=user,
+        planting=planting,
+        kind="transplant",
+        planned_date=date(2026, 5, 20),
+        area=field,
+    ).record
+    task = make_task(user, links=(("event", sowing.pk), ("event", transplant.pk)))
+    result = tick(user, task)
+    assert [outcome.written for outcome in result.outcomes] == [True, True]
+    assert not any(outcome.failed for outcome in result.outcomes)
+    planting.refresh_from_db()
+    assert planting.area_id == field.pk
+
+
 def test_ticking_a_planting_and_its_own_event_leaves_the_event_alone(user, garden):
     event = create_planting_event(
         actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)
