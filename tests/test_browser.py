@@ -266,8 +266,12 @@ def test_the_heading_font_is_preloaded_and_downloaded_as_woff2(page, live_server
     preload = page.locator('head > link[rel="preload"][as="font"]')
     expect(preload).to_have_attribute("type", "font/woff2")
     expect(preload).to_have_attribute("href", "/static/fonts/barlow-condensed-regular.woff2")
-    page.wait_for_function("() => document.fonts.status === 'loaded'")
-    assert page.evaluate("document.fonts.check('1em \"Barlow Condensed\"')")
+    page.wait_for_function(
+        "() => [...document.fonts].some((face) => face.family.replaceAll('\"', '')"
+        " === 'Barlow Condensed' && face.status === 'loaded')"
+    )
+    # `document.fonts.check` also answers true for a family with no registered face, so the
+    # loaded face is asked for by name instead.
     heading = page.locator("h1").first
     assert "Barlow Condensed" in heading.evaluate("node => getComputedStyle(node).fontFamily")
     fetched = page.evaluate("performance.getEntriesByType('resource').map((entry) => entry.name)")

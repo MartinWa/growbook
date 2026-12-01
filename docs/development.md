@@ -137,6 +137,11 @@ ignored, which catches a new private file before it is added to the index:
 docker compose -f compose.development.yaml run --rm growbook python tools/check_no_private_data.py --untracked
 ```
 
+`tests/test_assets.py` also guards template and asset conventions. One is that a `{# … #}`
+comment has to close on the line it opens on: Django recognizes the pair only within a single
+line, so an unclosed one is served to the reader, with any `{% %}` or `{{ }}` inside it
+evaluated as usual.
+
 The two Ruff invocations may also run on the Windows editing host when the same pinned
 version is installed there (for example with `uv tool install ruff==0.17.4`); Ruff is
 self-contained and produces identical results. Container and CI runs stay authoritative

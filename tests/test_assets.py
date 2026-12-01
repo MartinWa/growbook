@@ -78,10 +78,11 @@ def test_template_comments_close_on_their_own_line():
     so a multi-line one is served to the reader."""
     for path in (ROOT / "templates").rglob("*.html"):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if "{#" not in line:
-                continue
-            closed = "#}" in line.partition("{#")[2]
-            assert closed, f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
+            rest = line
+            while "{#" in rest:
+                _, _, tail = rest.partition("{#")
+                _, closed, rest = tail.partition("#}")
+                assert closed, f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
 
 
 def test_the_heading_font_is_preloaded_and_served_as_woff2():
