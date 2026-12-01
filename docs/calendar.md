@@ -156,9 +156,13 @@ A month with nothing recorded or planned states that instead of showing an empty
 
 ## Month pictures
 
-Each month has its own decorative picture beside the heading and the month name. Narrow
-screens hide it rather than folding it into the layout, and it carries no text for
-assistive technology. The pictures are original artwork made for GrowBook.
+Each month has its own decorative picture in a column beside the title, the month name and
+the stacked controls, shown whole at the artwork's 2:1 ratio instead of being cropped to
+fit a band it shares with them. Every month uses the same frame, so paging never changes
+the height of the header. The browser loads the smallest of those files that is still
+sharp on the screen. The picture stays beside the controls until the phone layout, which
+hides it rather than folding it into the layout, and it carries no text for assistive
+technology. The pictures are original artwork made for GrowBook.
 
 ## Read-only records
 

@@ -201,20 +201,94 @@ def test_the_control_row_holds_the_pager_the_filter_trigger_and_new_task(
         trigger_box = page.locator("[data-filter-disclosure] > summary").bounding_box()
         task_box = page.locator(".calendar-new-task").bounding_box()
         assert nav_box is not None and trigger_box is not None and task_box is not None
-        row_top = min(nav_box["y"], trigger_box["y"], task_box["y"])
-        row_bottom = max(
-            nav_box["y"] + nav_box["height"],
-            trigger_box["y"] + trigger_box["height"],
-            task_box["y"] + task_box["height"],
-        )
-        # All three controls share one row.
-        assert row_bottom - row_top < trigger_box["height"] * 1.5
-        # The row's right edge lines up with the side column ("This time last year"),
-        # and the Filter trigger sits directly next to New task.
-        side_box = page.locator(".calendar-side").bounding_box()
-        assert side_box is not None
-        assert abs(task_box["x"] + task_box["width"] - (side_box["x"] + side_box["width"])) < 2
+        # The pager and the two buttons stack under the month name, inside the title
+        # column: the row may wrap, but it stays in its column, it never runs under the
+        # picture, and the Filter trigger sits directly beside New task.
+        picture_box = page.locator(".calendar-vignette").bounding_box()
+        column = page.locator(".calendar-controls").bounding_box()
+        assert picture_box is not None and column is not None
+        for box in (nav_box, trigger_box, task_box):
+            assert box["x"] >= column["x"] - 1
+            assert box["x"] + box["width"] <= column["x"] + column["width"] + 1
+        # The two buttons keep the right end whether or not the row gave them a line of
+        # their own, so this does not depend on where the wrap happens to fall.
+        assert abs(task_box["x"] + task_box["width"] - (column["x"] + column["width"])) < 2
         assert 0 <= task_box["x"] - (trigger_box["x"] + trigger_box["width"]) < 20
+        # The column ends one grid gap before the picture, whatever the row height is.
+        gap = picture_box["x"] - (column["x"] + column["width"])
+        column_gap = page.locator(".calendar-heading").evaluate(
+            "heading => parseFloat(getComputedStyle(heading).columnGap)"
+        )
+        assert abs(gap - column_gap) < 2
+
+
+def test_the_pager_wraps_in_its_column_at_large_text(browser_endpoint, live_server, user):
+    with browser_page(browser_endpoint, viewport={"width": 1440, "height": 1000}) as page:
+        page.route(
+            "**/static/css/test-text-size.css",
+            lambda route: route.fulfill(
+                status=200, content_type="text/css", body=":root { font-size: 212.5%; }"
+            ),
+        )
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:month", args=[2026, 10]))
+        page.evaluate("""() => {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet'; link.href = '/static/css/test-text-size.css';
+            document.head.append(link);
+        }""")
+        expect(page.locator("html")).to_have_css("font-size", "34px")
+        buttons = page.locator(".month-navigation .btn").all()
+        assert len(buttons) == 3
+        column = page.locator(".calendar-controls").bounding_box()
+        picture = page.locator(".calendar-vignette").bounding_box()
+        assert column is not None and picture is not None
+        boxes = []
+        for button in buttons:
+            # October's long labels wrap the pager inside its column, never under the picture.
+            box = button.bounding_box()
+            assert box is not None
+            assert box["x"] >= column["x"] - 1
+            assert box["x"] + box["width"] <= column["x"] + column["width"] + 1
+            assert box["x"] + box["width"] <= picture["x"] - 1
+            boxes.append(box)
+        # The last link starts below the first one's bottom edge: the pager reflows onto a
+        # second line instead of shrinking three links into one row.
+        assert boxes[-1]["y"] >= boxes[0]["y"] + boxes[0]["height"] - 1
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    with browser_page(browser_endpoint, viewport={"width": 800, "height": 1000}) as page:
+        page.route(
+            "**/static/css/test-text-size.css",
+            lambda route: route.fulfill(
+                status=200, content_type="text/css", body=":root { font-size: 212.5%; }"
+            ),
+        )
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:month", args=[2026, 10]))
+        page.evaluate("""() => {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet'; link.href = '/static/css/test-text-size.css';
+            document.head.append(link);
+        }""")
+        expect(page.locator("html")).to_have_css("font-size", "34px")
+        column = page.locator(".calendar-controls").bounding_box()
+        picture = page.locator(".calendar-vignette").bounding_box()
+        assert column is not None and picture is not None
+        # The Filter trigger and New task need more width than this column leaves them at
+        # this size, so they wrap between themselves: they cannot grow past the 1fr track,
+        # and anything that overflows it paints over the picture.
+        for selector in ("[data-filter-disclosure] > summary", ".calendar-new-task"):
+            box = page.locator(selector).bounding_box()
+            assert box is not None, selector
+            assert box["x"] >= column["x"] - 1, selector
+            assert box["x"] + box["width"] <= column["x"] + column["width"] + 1, selector
+            assert box["x"] + box["width"] <= picture["x"] - 1, selector
+        # The group still holds the column's right end, wrapping between its own two
+        # children rather than drifting left or growing over the picture.
+        task = page.locator(".calendar-new-task").bounding_box()
+        assert task is not None
+        assert abs(task["x"] + task["width"] - (column["x"] + column["width"])) < 2
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
 
 
 def test_opening_the_filters_keeps_the_trigger_in_place(
@@ -388,19 +462,91 @@ def test_the_month_vignette_is_decorative_and_desktop_only(browser_endpoint, liv
         expect(vignette).to_be_visible()
         expect(vignette).to_have_attribute("alt", "")
         expect(vignette).to_have_attribute("aria-hidden", "true")
-        assert vignette.evaluate("image => image.naturalWidth") == 720
+        # A standard-density screen takes the half-size srcset candidate.
+        chosen = vignette.evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may-600.webp")
+        # Chromium density-corrects this to 553 for the 600px file. The placeholder is a
+        # 1x1 GIF, so this also says the real artwork, not the fallback, is what decoded.
+        assert vignette.evaluate("image => image.naturalWidth") > 500
         expect(page.locator(".calendar-new-task")).to_be_visible()
-        # The picture spans the title row and reaches the end of the month-name row.
+        # The picture keeps its own 2:1 frame in the column beside the stacked controls: it
+        # is shown whole, so the box it paints has the artwork's ratio and meets the
+        # control row's bottom edge.
         vignette_box = vignette.bounding_box()
-        label_box = page.locator(".calendar-month-label").bounding_box()
-        assert vignette_box is not None and label_box is not None
+        controls_box = page.locator(".calendar-controls").bounding_box()
+        assert vignette_box is not None and controls_box is not None
+        ratio = vignette.evaluate("image => image.clientWidth / image.clientHeight")
+        assert abs(ratio - 2) < 0.05
         image_bottom = vignette_box["y"] + vignette_box["height"]
-        label_bottom = label_box["y"] + label_box["height"]
-        assert abs(image_bottom - label_bottom) < 2
+        assert abs(image_bottom - (controls_box["y"] + controls_box["height"])) < 2
+        # The picture paints 553px: 48% of the 1152px the page leaves inside its 1200px cap.
+        # The template's `sizes` names the same width, so a change to either has to move both.
+        width = vignette.evaluate("image => image.clientWidth")
+        assert abs(width - 553) <= 3
+    with browser_page(
+        browser_endpoint, viewport={"width": 1280, "height": 900}, device_scale_factor=2
+    ) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        # High-density screens take the full artwork.
+        chosen = page.locator(".calendar-vignette").evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may.webp")
+    with browser_page(browser_endpoint, viewport={"width": 1024, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        # Below the page cap the picture is 48% of the viewport, so the half-size file still
+        # covers it.
+        chosen = page.locator(".calendar-vignette").evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may-600.webp")
+    with browser_page(browser_endpoint, viewport={"width": 800, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        vignette = page.locator(".calendar-vignette")
+        expect(vignette).to_be_visible()
+        # At 800px the sizes hint names about 360px, so the half-size file still covers it.
+        chosen = vignette.evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may-600.webp")
+        ratio = vignette.evaluate("image => image.clientWidth / image.clientHeight")
+        assert abs(ratio - 2) < 0.05
+        # The narrow two-column header must not push the page sideways.
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    with browser_page(browser_endpoint, viewport={"width": 690, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        expect(page.locator(".calendar-vignette")).to_be_hidden()
+        fetched = page.evaluate("performance.getEntriesByType('resource').map(entry => entry.name)")
+        assert not any("/static/images/calendar/" in name for name in fetched)
     with browser_page(browser_endpoint, viewport={"width": 390, "height": 844}) as page:
         login(page, live_server, user, "en")
         page.goto(live_server.url + month_url())
         expect(page.locator(".calendar-vignette")).to_be_hidden()
+        fetched = page.evaluate("performance.getEntriesByType('resource').map(entry => entry.name)")
+        assert not any("/static/images/calendar/" in name for name in fetched)
+
+
+def test_the_picture_holds_its_frame_beside_the_controls(browser_endpoint, live_server, user):
+    with browser_page(browser_endpoint, viewport={"width": 1000, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        vignette = page.locator(".calendar-vignette")
+        expect(vignette).to_be_visible()
+        pager_box = page.locator(".month-navigation").bounding_box()
+        buttons_box = page.locator(".calendar-controls-end").bounding_box()
+        picture_box = vignette.bounding_box()
+        controls_box = page.locator(".calendar-controls").bounding_box()
+        assert pager_box and buttons_box and picture_box and controls_box
+        # The buttons sit beside the pager or on the line below it, never on top of it, and
+        # they hold the column's right end either way. Where the wrap falls is left to the
+        # text metrics; the row staying inside its column is the rule.
+        assert buttons_box["y"] >= pager_box["y"] + pager_box["height"] - 1 or (
+            buttons_box["x"] >= pager_box["x"] + pager_box["width"] - 1
+        )
+        right = controls_box["x"] + controls_box["width"]
+        assert abs(buttons_box["x"] + buttons_box["width"] - right) < 2
+        assert abs(vignette.evaluate("image => image.clientWidth / image.clientHeight") - 2) < 0.05
+        image_bottom = picture_box["y"] + picture_box["height"]
+        assert abs(image_bottom - (controls_box["y"] + controls_box["height"])) < 2
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
 
 
 def test_an_overview_row_opens_the_panel_and_focus_returns_to_the_row(

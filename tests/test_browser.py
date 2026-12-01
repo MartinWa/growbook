@@ -260,6 +260,26 @@ def test_apple_hdr_library_photo_saves_from_the_edit_form(
     assert image.evaluate("image => [image.naturalWidth, image.naturalHeight]") == [80, 60]
 
 
+def test_the_heading_font_is_preloaded_and_downloaded_as_woff2(page, live_server, user):
+    login(page, live_server, user, "en")
+    page.goto(live_server.url + "/")
+    preload = page.locator('head > link[rel="preload"][as="font"]')
+    expect(preload).to_have_attribute("type", "font/woff2")
+    expect(preload).to_have_attribute("href", "/static/fonts/barlow-condensed-regular.woff2")
+    page.wait_for_function(
+        "() => [...document.fonts].some((face) => face.family.replaceAll('\"', '')"
+        " === 'Barlow Condensed' && face.status === 'loaded')"
+    )
+    # `document.fonts.check` also answers true for a family with no registered face, so the
+    # loaded face is asked for by name instead.
+    heading = page.locator("h1").first
+    assert "Barlow Condensed" in heading.evaluate("node => getComputedStyle(node).fontFamily")
+    fetched = page.evaluate("performance.getEntriesByType('resource').map((entry) => entry.name)")
+    # A successful WOFF2 load skips the TTF fallback.
+    assert [name for name in fetched if name.endswith("barlow-condensed-regular.woff2")]
+    assert not [name for name in fetched if name.endswith("barlow-condensed-regular.ttf")]
+
+
 def test_favicon_is_available_without_login(page, live_server):
     errors = []
     page.on(

@@ -137,6 +137,11 @@ ignored, which catches a new private file before it is added to the index:
 docker compose -f compose.development.yaml run --rm growbook python tools/check_no_private_data.py --untracked
 ```
 
+`tests/test_assets.py` also guards template and asset conventions. One is that a `{# … #}`
+comment has to close on the line it opens on: Django recognizes the pair only within a single
+line, so an unclosed one is served to the reader, with any `{% %}` or `{{ }}` inside it
+evaluated as usual.
+
 The two Ruff invocations may also run on the Windows editing host when the same pinned
 version is installed there (for example with `uv tool install ruff==0.17.4`); Ruff is
 self-contained and produces identical results. Container and CI runs stay authoritative
@@ -268,7 +273,9 @@ Secondary controls use `--color-control-border` and `--color-control-hover`;
 `--color-shadow-ink` supplies the notebook and floating-menu shadows.
 
 Page headings use regular, upright Barlow Condensed, uppercase presentation and responsive
-sizing from roughly 36 to 56 px at the default text size. The
+sizing from roughly 36 to 56 px at the default text size. The face is served as WOFF2 with the
+TTF as its fallback. `base.html` preloads the WOFF2 ahead of the stylesheet to start the
+download early and reduce visible font swaps. The
 [font's license and pinned source](../third_party/barlow-condensed/README.md) are retained
 with the application. Spacing uses Tailwind's quarter-rem steps. `--radius-selector`,
 `--radius-field` and `--radius-box` set the small, medium and large radii. The base font is
