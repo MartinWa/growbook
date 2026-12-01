@@ -34,7 +34,7 @@ def test_every_marked_source_message_has_a_swedish_translation():
 
 
 def test_month_vignettes_are_committed_webp_within_budget():
-    """One 2:1 picture per month, small enough to stay decorative."""
+    """One 2:1 picture per month in two sizes, small enough to stay decorative."""
     names = [
         "january",
         "february",
@@ -57,6 +57,31 @@ def test_month_vignettes_are_committed_webp_within_budget():
         with Image.open(path) as image:
             assert image.format == "WEBP", name
             assert image.size == (1200, 600), name
+        # Standard-density screens take the half-size file, so it ships beside the full one.
+        half = folder / f"{name}-600.webp"
+        assert half.exists(), name
+        assert half.stat().st_size <= 96 * 1024, name
+        assert half.stat().st_size < path.stat().st_size, name
+        with Image.open(half) as image:
+            assert image.format == "WEBP", name
+            assert image.size == (600, 300), name
+        # A re-export that regenerates one file without the other leaves two different
+        # pictures behind, so the pair is compared on a coarse 16x8 grid.
+        with Image.open(path) as image, Image.open(half) as half_image:
+            full_grid = image.convert("RGB").resize((16, 8), Image.LANCZOS).tobytes()
+            half_grid = half_image.convert("RGB").resize((16, 8), Image.LANCZOS).tobytes()
+        assert max(abs(a - b) for a, b in zip(full_grid, half_grid, strict=True)) <= 40, name
+
+
+def test_template_comments_close_on_their_own_line():
+    """Django treats a {# ... #} pair as a comment only when both markers share a line,
+    so a multi-line one is served to the reader."""
+    for path in (ROOT / "templates").rglob("*.html"):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "{#" not in line:
+                continue
+            closed = "#}" in line.partition("{#")[2]
+            assert closed, f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
 
 
 def test_the_heading_font_is_preloaded_and_served_as_woff2():

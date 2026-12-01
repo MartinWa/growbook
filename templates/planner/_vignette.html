@@ -2,7 +2,13 @@
 {% if vignette %}
 <picture class="calendar-vignette-cell">
   {# Match the CSS breakpoint and use a transparent pixel on narrow screens. #}
-  <source media="(width > 950px)" srcset="{% static vignette %}" type="image/webp">
+  {# 48% of a page at its 1200px cap is 576px; 553px once that page's 48px side padding is off. #}
+  {# Below the cap the picture is the same 48% of the viewport minus the same padding. #}
+  {# A layout change moves the column, the padding and both numbers together. #}
+  <source media="(width > 700px)"
+          srcset="{% static vignette_half %} 600w, {% static vignette %} 1200w"
+          sizes="(width > 1248px) 553px, calc(48vw - 24px)"
+          type="image/webp">
   <img class="calendar-vignette"
        src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="
        alt="" aria-hidden="true" width="1200" height="600" decoding="async">

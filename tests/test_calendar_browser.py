@@ -215,6 +215,42 @@ def test_the_control_row_holds_the_pager_the_filter_trigger_and_new_task(
         assert abs(column["x"] + column["width"] - (picture_box["x"] - 16)) < 2
 
 
+def test_the_pager_wraps_in_its_column_at_large_text(browser_endpoint, live_server, user):
+    with browser_page(browser_endpoint, viewport={"width": 1440, "height": 1000}) as page:
+        page.route(
+            "**/static/css/test-text-size.css",
+            lambda route: route.fulfill(
+                status=200, content_type="text/css", body=":root { font-size: 212.5%; }"
+            ),
+        )
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:month", args=[2026, 10]))
+        page.evaluate("""() => {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet'; link.href = '/static/css/test-text-size.css';
+            document.head.append(link);
+        }""")
+        expect(page.locator("html")).to_have_css("font-size", "34px")
+        buttons = page.locator(".month-navigation .btn").all()
+        assert len(buttons) == 3
+        column = page.locator(".calendar-controls").bounding_box()
+        picture = page.locator(".calendar-vignette").bounding_box()
+        assert column is not None and picture is not None
+        boxes = []
+        for button in buttons:
+            # October's long labels wrap the pager inside its column, never under the picture.
+            box = button.bounding_box()
+            assert box is not None
+            assert box["x"] >= column["x"] - 1
+            assert box["x"] + box["width"] <= column["x"] + column["width"] + 1
+            assert box["x"] + box["width"] <= picture["x"] - 1
+            boxes.append(box)
+        # The last link starts below the first one's bottom edge: the pager reflows onto a
+        # second line instead of shrinking three links into one row.
+        assert boxes[-1]["y"] >= boxes[0]["y"] + boxes[0]["height"] - 1
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+
+
 def test_opening_the_filters_keeps_the_trigger_in_place(
     browser_endpoint, live_server, user, garden
 ):
@@ -386,7 +422,12 @@ def test_the_month_vignette_is_decorative_and_desktop_only(browser_endpoint, liv
         expect(vignette).to_be_visible()
         expect(vignette).to_have_attribute("alt", "")
         expect(vignette).to_have_attribute("aria-hidden", "true")
-        assert vignette.evaluate("image => image.naturalWidth") == 1200
+        # A standard-density screen takes the half-size srcset candidate.
+        chosen = vignette.evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may-600.webp")
+        # Chromium density-corrects this to 553 for the 600px file, so above zero only says
+        # the bytes arrived.
+        assert vignette.evaluate("image => image.naturalWidth") > 0
         expect(page.locator(".calendar-new-task")).to_be_visible()
         # The picture keeps its own 2:1 frame in the column beside the stacked controls: it
         # is shown whole, so the box it paints has the artwork's ratio and meets the
@@ -398,6 +439,42 @@ def test_the_month_vignette_is_decorative_and_desktop_only(browser_endpoint, liv
         assert abs(ratio - 2) < 0.05
         image_bottom = vignette_box["y"] + vignette_box["height"]
         assert abs(image_bottom - (controls_box["y"] + controls_box["height"])) < 2
+        # The srcset hint names the same width, so a layout change has to update both.
+        width = vignette.evaluate("image => image.clientWidth")
+        assert abs(width - 553) <= 8
+    with browser_page(
+        browser_endpoint, viewport={"width": 1280, "height": 900}, device_scale_factor=2
+    ) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        # High-density screens take the full artwork.
+        chosen = page.locator(".calendar-vignette").evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may.webp")
+    with browser_page(browser_endpoint, viewport={"width": 1024, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        # Below the page cap the picture is 48% of the viewport, so the half-size file still
+        # covers it.
+        chosen = page.locator(".calendar-vignette").evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may-600.webp")
+    with browser_page(browser_endpoint, viewport={"width": 800, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        vignette = page.locator(".calendar-vignette")
+        expect(vignette).to_be_visible()
+        # At 800px the sizes hint names about 360px, so the half-size file still covers it.
+        chosen = vignette.evaluate("image => image.currentSrc")
+        assert chosen.endswith("/calendar/may-600.webp")
+        ratio = vignette.evaluate("image => image.clientWidth / image.clientHeight")
+        assert abs(ratio - 2) < 0.05
+        # The narrow two-column header must not push the page sideways.
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    with browser_page(browser_endpoint, viewport={"width": 690, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        expect(page.locator(".calendar-vignette")).to_be_hidden()
+        fetched = page.evaluate("performance.getEntriesByType('resource').map(entry => entry.name)")
+        assert not any("/static/images/calendar/" in name for name in fetched)
     with browser_page(browser_endpoint, viewport={"width": 390, "height": 844}) as page:
         login(page, live_server, user, "en")
         page.goto(live_server.url + month_url())

@@ -1927,9 +1927,11 @@
     @apply flex min-w-0 flex-wrap items-center justify-between gap-3;
   }
 
-  /* The pager is one segmented control so the row never reads as loose text links. */
+  /* The pager is one segmented control so the row never reads as loose text links. Its
+     three links cannot share one line at large text sizes, so it wraps into several lines
+     within its column instead of painting over the picture. */
   .month-navigation {
-    @apply flex items-center gap-0.5 rounded-full border border-control-border bg-base-100 p-0.5;
+    @apply flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-control-border bg-base-100 p-0.5;
   }
 
   .month-navigation .btn {
@@ -1970,7 +1972,7 @@
     @apply grid min-w-0 gap-4;
   }
 
-  @media (max-width: 950px) {
+  @media (max-width: 700px) {
     .calendar-heading {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas:
@@ -1983,8 +1985,9 @@
       grid-template-rows: auto;
     }
 
-    /* Below this width the controls need the column more than the decoration does, so the
-       picture is hidden rather than shrunk into a strip. */
+    /* The control column is narrow down here, but it wraps, so the picture keeps its column
+       until the phone layout takes over at 700px. Below that it is hidden rather than
+       shrunk into a strip. */
     .calendar-vignette-cell {
       display: none;
     }

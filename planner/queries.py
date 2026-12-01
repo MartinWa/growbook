@@ -638,6 +638,8 @@ def month_context(
         # cell and the overview never disagree about what happened.
         "overview_items": unfiltered,
         "vignette": f"images/calendar/{calendar.month_name[month].lower()}.webp",
+        # The header's srcset offers the half-size file to standard-density screens.
+        "vignette_half": f"images/calendar/{calendar.month_name[month].lower()}-600.webp",
         "new_task_date": today if (today.year, today.month) == (year, month) else start,
         "panel": _panel(items, unfiltered, address, day, address_from),
     }
