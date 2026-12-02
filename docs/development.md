@@ -382,8 +382,9 @@ replace the build, test, audit and image checks above.
 
 [`dependabot.yml`](../.github/dependabot.yml) checks uv and GitHub Actions weekly, with a
 seven-day version-update cooldown so releases can age before review. Docker base-image tags
-and digests are checked daily and excluded from cooldown because image rebuilds can carry
-Debian security fixes. Dependabot does not update individual Debian packages; the shared
+and digests are checked daily, with the Python base image excluded from the cooldown because
+rebuilt images can carry Debian security fixes; other base-image updates keep the seven-day
+cooldown. Dependabot does not update individual Debian packages; the shared
 Docker base stage upgrades inherited packages within the pinned Debian release. Dependabot
 security updates are not delayed by cooldown. Patch updates may be auto-merged by
 [`dependabot-auto-merge.yml`](../.github/workflows/dependabot-auto-merge.yml) after required
