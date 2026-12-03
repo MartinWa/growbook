@@ -23,10 +23,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ADD https://www.sqlite.org/2026/sqlite-autoconf-3510300.tar.gz /tmp/sqlite.tar.gz
 ADD https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz /tmp/libde265.tar.gz
-ADD https://github.com/strukturag/libheif/releases/download/v1.23.6/libheif-1.23.6.tar.gz /tmp/libheif.tar.gz
+ADD https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz /tmp/libheif.tar.gz
 RUN echo '81f5be397049b0cae1b167f2225af7646fc0f82e4a9b3c48c9ea3a533e21d77a  /tmp/sqlite.tar.gz' | sha256sum -c - \
     && echo '554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905  /tmp/libde265.tar.gz' | sha256sum -c - \
-    && echo '4484346dc5995319dbc11e3a1c35d0a2ec46511ce370900869337fd2c7033125  /tmp/libheif.tar.gz' | sha256sum -c - \
+    && echo 'f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475  /tmp/libheif.tar.gz' | sha256sum -c - \
     && tar -xzf /tmp/sqlite.tar.gz -C /tmp \
     && tar -xzf /tmp/libde265.tar.gz -C /tmp \
     && tar -xzf /tmp/libheif.tar.gz -C /tmp
@@ -38,7 +38,7 @@ RUN cmake -S /tmp/libde265-1.1.3 -B /tmp/de265-build \
       -DBUILD_SHARED_LIBS=ON -DENABLE_DECODER=OFF -DENABLE_ENCODER=OFF -DENABLE_SDL=OFF \
     && cmake --build /tmp/de265-build --parallel 2 \
     && cmake --install /tmp/de265-build
-RUN cmake -S /tmp/libheif-1.23.6 -B /tmp/heif-build \
+RUN cmake -S /tmp/libheif-1.23.7 -B /tmp/heif-build \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/native -DCMAKE_INSTALL_LIBDIR=lib \
       -DCMAKE_PREFIX_PATH=/opt/native -DBUILD_SHARED_LIBS=ON \
       -DWITH_LIBDE265=ON -DWITH_LIBDE265_PLUGIN=OFF -DENABLE_PLUGIN_LOADING=OFF \
