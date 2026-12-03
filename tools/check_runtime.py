@@ -11,7 +11,7 @@ def check_runtime():
     assert platform.python_version() == "3.14.10", platform.python_version()
     assert sqlite3.sqlite_version_info == (3, 51, 3), sqlite3.sqlite_version
     info = pillow_heif.libheif_info()
-    assert info["libheif"] == "1.23.6", info
+    assert info["libheif"] == "1.23.7", info
     assert set(info["decoders"]) == {"libde265"}, info
     # libheif includes its built-in mask codec; no HEIC/AVIF encoders are shipped.
     assert set(info["encoders"]) == {"mask"}, info
