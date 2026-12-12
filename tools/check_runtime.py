@@ -8,7 +8,7 @@ import pillow_heif
 
 def check_runtime():
     assert platform.system() == "Linux", "Run the application in the Linux container."
-    assert platform.python_version() == "3.14.10", platform.python_version()
+    assert platform.python_version() == "3.14.11", platform.python_version()
     assert sqlite3.sqlite_version_info == (3, 51, 3), sqlite3.sqlite_version
     info = pillow_heif.libheif_info()
     assert info["libheif"] == "1.23.7", info
