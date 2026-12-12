@@ -392,7 +392,7 @@ checks pass; minor and major updates still require review. The helper skips auto
 setup when commits are unsigned or were added by a maintainer; it keeps Dependabot's
 signature verification enabled. Django stays on 5.2 LTS and Python stays on the current
 minor series. Dependabot resolves with its bundled Python 3.14.9; CI and containers use the
-pinned 3.14.10.
+pinned 3.14.11.
 
 Debian repositories can change between builds from the same commit. The release image
 digest and SBOM identify the resulting runtime; use the published digest for repeatable
