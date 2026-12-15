@@ -12,6 +12,9 @@ updates:
       default-days: 7
     allow:
       - dependency-type: all
+    groups:
+      python:
+        patterns: ["*"]
     ignore:
       # Stay on Django 5.2 LTS; larger upgrades require an explicit review.
       - dependency-name: django
