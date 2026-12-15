@@ -22,7 +22,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "playwright==1.65.2",
+    "playwright==1.65.3",
     "polib==1.2.0",
     "pytest==9.2.0",
     "pytest-django==4.14.0",
