@@ -332,7 +332,7 @@ planting categories. Nested event tables keep their own horizontal scrolling.
 ## GitHub Actions
 
 [`ci.yml`](../.github/workflows/ci.yml) runs on pull requests, pushes to `main`, manual
-dispatch and weekly. Linux jobs check lockfile consistency, Ruff, translations, database and
+dispatch and daily. Linux jobs check lockfile consistency, Ruff, translations, database and
 migration checks, the private-data hygiene check, and the application and Chromium suites in
 the development image.
 Development and production share the same native builds and application dependencies. The
@@ -351,7 +351,7 @@ publishing either way.
 The application check job is named **Checks (Linux)**. GitHub required status checks match
 job names exactly; keep the `main` ruleset aligned when renaming a required job.
 
-Weekly scheduled and manually dispatched CI runs build every image variant without the
+Daily scheduled and manually dispatched CI runs build every image variant without the
 build cache, refreshing Debian package upgrades and installed system dependencies. They
 write the production caches and publish no image. Translation compilation uses a separate
 production build stage, so catalog changes preserve cached application dependencies and
@@ -360,8 +360,9 @@ Chromium installation layers.
 Only those runs and pushes to `main` write the production caches; a pull request restores
 them and writes nothing of its own. It therefore builds what `main` last built instead of
 keeping a package layer that the refresh cannot replace. A security update that lands
-between refreshes leaves both container jobs failing the Trivy audit until the next
-refresh, and dispatching CI on `main` is what refreshes the cache the pull requests read.
+between refreshes leaves both container jobs failing the Trivy audit until the next daily
+refresh, so a Trivy failure that names a package nobody changed means dispatching CI on
+`main` to refresh it rather than touching the change under test.
 
 Unexpected deployment-check issues fail CI; W005/W021 remain visible. Python audits check
 locked application, development and build-only dependencies with `pip-audit`. Trivy checks
