@@ -160,7 +160,11 @@ jobs:
       - name: Audit locked Python and build dependencies
         run: |
           uv export --locked --no-emit-project --format requirements-txt --output-file "$RUNNER_TEMP/audit-requirements.txt"
+          # CVE-2026-137940 (pillow 13.0.0): DoS-only overflow in ImageMath, which
+          # growbook never calls; no fixed pillow release exists yet. Revisit and
+          # remove this ignore as soon as a fixed pillow version can be locked.
           uvx --from pip-audit==2.10.1 pip-audit --disable-pip --strict \
+            --ignore-vuln CVE-2026-137940 \
             --progress-spinner off -r "$RUNNER_TEMP/audit-requirements.txt" -r requirements-build.txt
       - name: Validate compose files
         env:
