@@ -672,7 +672,11 @@ def test_month_query_count_is_fixed_for_a_full_month(user, garden, django_assert
             garden.planting,
         )
     for day in (4, 11, 21):
-        make_task(user, day=date(2026, 5, day), links=(("planting", garden.planting.pk),))
+        make_task(
+            user,
+            day=date(2026, 5, day),
+            links=(("planting", garden.planting.pk, "sowing"),),
+        )
     variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
     for day in (5, 12, 22):
         make_task(user, day=date(2026, 5, day), links=(("variety", variety.pk),))

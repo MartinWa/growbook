@@ -400,6 +400,7 @@ class PlantingEvent(ValidatedModel):
         SOWING = "sowing", _("Sowing")
         TRANSPLANT = "transplant", _("Transplanting")
         REPLANTING = "replanting", _("Replanting")
+        PLANTING_OUT = "planting_out", _("Planting out")
         HARVEST_START = "harvest_start", _("Harvest start")
         HARVEST_END = "harvest_end", _("Harvest end")
         OTHER = "other", _("Other")
@@ -431,6 +432,7 @@ class PlantingEvent(ValidatedModel):
                         "sowing",
                         "transplant",
                         "replanting",
+                        "planting_out",
                         "harvest_start",
                         "harvest_end",
                         "other",

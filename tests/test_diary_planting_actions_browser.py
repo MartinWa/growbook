@@ -1,6 +1,7 @@
 """Real capture actions, dates, evaluations, drafts and native form fallbacks."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 import pytest
 from browser_helpers import browser_page
@@ -434,3 +435,130 @@ def test_lost_action_response_retry_runs_once(page, live_server, user, catalog):
     page.locator("#save-entry").click()
     expect(page.locator("[data-capture-saved]")).to_contain_text("already saved")
     assert state()["entries"] == 1 and len(state()["plantings"]) == 3
+
+
+def test_two_action_blocks_minimize_and_save_together(page, live_server, user, catalog):
+    login(page, live_server, user)
+    expect(page.locator("noscript p", has_text="Adding several planting actions")).to_have_count(0)
+    page.locator("#id_body").fill("Replanting and sowing in one save")
+    open_action(page, "event")
+    page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
+    page.locator('[name="event-kind"]').select_option("replanting")
+    page.locator("[data-action-add]").click()
+    expect(page.locator('[name="block1-planting_action"]')).to_be_focused()
+    page.locator('[name="block1-planting_action"]').select_option("event")
+    page.locator(f'[name="block1-action_plantings"][value="{catalog[3]}"]').check()
+    page.locator('[name="block1-event-kind"]').select_option("sowing")
+    # A filled block minimizes to a short summary but still saves its action.
+    page.locator("[data-action-block='0'] [data-action-minimize]").click()
+    expect(page.locator("[data-action-block='0'] [data-action-edit]")).to_be_focused()
+    expect(page.locator("[data-action-block='0'] [data-planting-action]")).to_be_hidden()
+    expect(page.locator("[data-action-block='0'] [data-action-summary-text]")).to_contain_text(
+        "Replanting"
+    )
+    page.locator("[data-action-block='0'] [data-action-edit]").click()
+    expect(page.locator("[data-action-block='0'] [data-planting-action]")).to_be_visible()
+    expect(page.locator("[data-action-block='0'] [data-planting-action] > summary")).to_be_focused()
+    page.locator("[data-action-block='0'] [data-action-minimize]").click()
+    page.locator("#save-entry").click()
+    expect(page.locator("[data-capture-saved]")).to_be_visible()
+    current = state()
+    assert current["entries"] == 1
+    assert sorted(event["kind"] for event in current["events"]) == ["replanting", "sowing"]
+
+
+def test_added_action_block_can_be_removed_before_saving(page, live_server, user, catalog):
+    login(page, live_server, user)
+    page.locator("#id_body").fill("Removed second action")
+    open_action(page, "event")
+    page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
+    page.locator('[name="event-kind"]').select_option("replanting")
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("event")
+    page.locator(f'[name="block1-action_plantings"][value="{catalog[3]}"]').check()
+    page.locator('[name="block1-event-kind"]').select_option("sowing")
+    page.locator("[data-action-block='1'] [data-action-tools] [data-action-remove]").click()
+    expect(page.locator("[data-action-block='1']")).to_have_count(0)
+    expect(page.locator("[data-action-block='0'] [data-planting-action] > summary")).to_be_focused()
+    page.locator("#save-entry").click()
+    expect(page.locator("[data-capture-saved]")).to_be_visible()
+    current = state()
+    assert current["entries"] == 1
+    assert [event["kind"] for event in current["events"]] == ["replanting"]
+
+
+def test_second_block_loads_its_own_cycle_details(browser_endpoint, live_server, user, catalog):
+    # Django setup runs before browser_page starts its event loop in this thread.
+    other = create_planting(
+        actor=user,
+        crop=catalog[0],
+        start_year=2025,
+        status="ongoing",
+        started_on=date(2026, 1, 1),
+        evaluation="Other result",
+    ).record
+    with browser_page(browser_endpoint, timeout=10000) as page:
+        login(page, live_server, user)
+        page.locator("#id_body").fill("Event and cycle status in one save")
+        open_action(page, "event")
+        page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
+        page.locator('[name="event-kind"]').select_option("replanting")
+        page.locator("[data-action-add]").click()
+        page.locator('[name="block1-planting_action"]').select_option("cycle")
+        page.locator('[name="block1-action_planting"]').select_option(str(other.pk))
+        expect(page.locator('[name="block1-cycle-expected_updated_at"]')).not_to_have_value("")
+        expect(page.locator(f'[name="block1-cycle-evaluation_{other.pk}"]')).to_have_value(
+            "Other result"
+        )
+        page.locator("[data-action-block='1'] [data-cycle-preset='complete']").click()
+        expect(page.locator('[name="block1-cycle-status"]')).to_have_value("completed")
+        expect(page.locator('[name="block1-cycle-completed_on"]')).to_have_value(
+            page.locator("#id_date").input_value()
+        )
+        page.locator("#save-entry").click()
+        expect(page.locator("[data-capture-saved]")).to_be_visible()
+        current = state()
+        assert current["entries"] == 1
+        assert [event["kind"] for event in current["events"]] == ["replanting"]
+        assert sorted(current["statuses"]) == ["completed", "planned"]
+
+
+def test_added_block_follows_the_observation_date(page, live_server, user, catalog):
+    login(page, live_server, user)
+    page.locator("#id_date").fill("2026-03-04")
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("new")
+    expect(page.locator('[name="block1-planting-started_on"]')).to_have_value("2026-03-04")
+    expect(page.locator('[name="block1-planting-start_year"]')).to_have_value("2026")
+    page.locator("#id_date").fill("2026-05-06")
+    expect(page.locator('[name="block1-planting-started_on"]')).to_have_value("2026-05-06")
+    expect(page.locator('[name="planting-started_on"]')).to_have_value("2026-05-06")
+
+
+def test_failed_save_reopens_the_minimized_block_with_errors(page, live_server, user, catalog):
+    login(page, live_server, user)
+    page.locator("#id_body").fill("Broken second action")
+    open_action(page, "event")
+    page.locator(f'[name="action_plantings"][value="{catalog[2]}"]').check()
+    page.locator('[name="event-kind"]').select_option("replanting")
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("event")
+    page.locator('[name="block1-event-kind"]').select_option("sowing")
+    page.locator("[data-action-block='1'] [data-action-minimize]").click()
+    expect(page.locator("[data-action-block='1'] [data-action-minimized]")).to_be_visible()
+    page.locator("#save-entry").click()
+    expect(page.locator("#capture-errors")).to_contain_text("Choose at least one planting")
+    expect(page.locator("[data-action-block='1'] [data-planting-action]")).to_be_visible()
+    expect(page.locator("[data-action-block='1'] [data-action-minimized]")).to_be_hidden()
+    assert state()["entries"] == 0
+
+
+def test_no_javascript_keeps_one_block_with_a_note_about_adding_several(
+    browser_endpoint, live_server, user, catalog
+):
+    with browser_page(browser_endpoint, timeout=30000, java_script_enabled=False) as page:
+        login(page, live_server, user)
+        expect(page.locator("[data-planting-action]")).to_have_count(1)
+        expect(page.locator("[data-action-add]")).to_be_hidden()
+        note = "Adding several planting actions in one save needs JavaScript"
+        expect(page.locator("noscript p", has_text=note)).to_be_visible()

@@ -17,7 +17,7 @@ from core.models import Photo
 from garden.models import Planting
 from garden.services import RegisterConflict
 
-from .forms import CaptureForm, DiaryFilterForm, EntryEditForm
+from .forms import CaptureForm, DiaryFilterForm, EntryEditForm, submitted_block_indexes
 from .models import DiaryEntry
 from .permissions import can_edit_entry
 from .queries import diary_years, filter_entries
@@ -39,6 +39,21 @@ ENTRY_RELATIONS = (
     "links__area",
     "links__crop",
     "links__variety__crop",
+    "links__variety__photos",
+    "links__planting__crop",
+    "links__planting__photos",
+    "links__planting__variety__photos",
+    "events__event",
+    "events__planting__crop",
+)
+
+# Edit and delete read only the entry's own photos, never photos borrowed from linked
+# records, so they skip the linked photo paths the list and detail pages prefetch.
+EDIT_ENTRY_RELATIONS = (
+    "photos",
+    "links__area",
+    "links__crop",
+    "links__variety__crop",
     "links__planting__crop",
     "events__event",
     "events__planting__crop",
@@ -47,7 +62,8 @@ ENTRY_RELATIONS = (
 
 def _editable_entry(request, pk):
     entry = get_object_or_404(
-        DiaryEntry.objects.select_related("author").prefetch_related(*ENTRY_RELATIONS), pk=pk
+        DiaryEntry.objects.select_related("author").prefetch_related(*EDIT_ENTRY_RELATIONS),
+        pk=pk,
     )
     if not can_edit_entry(request.user, entry):
         raise PermissionDenied
@@ -58,6 +74,28 @@ def _filter_query(value):
     data = QueryDict(value).copy()
     data.pop("page", None)
     return data.urlencode()
+
+
+def _display_photos(entry):
+    """Own photos win; without any, merge linked plantings'/varieties' photos by pk."""
+    own = list(entry.photos.all())
+    if own:
+        return own, False
+    seen = set()
+    merged = []
+    for link in entry.links.all():
+        candidates = []
+        if link.planting_id is not None:
+            candidates.extend(link.planting.photos.all())
+            if link.planting.variety_id is not None:
+                candidates.extend(link.planting.variety.photos.all())
+        if link.variety_id is not None:
+            candidates.extend(link.variety.photos.all())
+        for photo in candidates:
+            if photo.pk not in seen:
+                seen.add(photo.pk)
+                merged.append(photo)
+    return merged, bool(merged)
 
 
 def _list_context(request, *, data=None):
@@ -78,6 +116,7 @@ def _list_context(request, *, data=None):
     query.pop("page", None)
     for entry in page_obj.object_list:
         entry.can_edit = can_edit_entry(request.user, entry)
+        entry.display_photos, entry.photos_are_fallback = _display_photos(entry)
     active_filters = []
     for name, field in form.fields.items():
         value = data.get(name)
@@ -127,6 +166,7 @@ def entry_detail(request, pk):
     entry = get_object_or_404(
         DiaryEntry.objects.select_related("author").prefetch_related(*ENTRY_RELATIONS), pk=pk
     )
+    entry.display_photos, entry.photos_are_fallback = _display_photos(entry)
     return render(
         request,
         "diary/detail.html",
@@ -328,39 +368,56 @@ def capture(request):
     if request.POST.get("choose_action") == "1":
         data = request.POST.copy()
         try:
-            selected = int(data.get("action_planting", ""))
+            block_index = int(request.POST.get("choose_action_block", "0"))
+        except ValueError, TypeError:
+            block_index = 0
+        prefix = f"block{block_index}-" if block_index > 0 else ""
+        if prefix and prefix + "action_planting" not in data:
+            # Name the targeted block so the re-rendered form builds its subforms.
+            data[prefix + "action_planting"] = ""
+        try:
+            selected = int(data.get(prefix + "action_planting", ""))
         except ValueError, TypeError:
             selected = None
         planting = Planting.objects.select_related("cycle").filter(pk=selected).first()
         if planting:
             cycle = planting.cycle
             for name in list(data):
-                if name.startswith("cycle-"):
+                if name.startswith(prefix + "cycle-"):
                     data.pop(name)
             data.update(
                 {
-                    "cycle-status": cycle.status,
-                    "cycle-started_on": cycle.started_on.isoformat() if cycle.started_on else "",
-                    "cycle-completed_on": cycle.completed_on.isoformat()
+                    prefix + "cycle-status": cycle.status,
+                    prefix + "cycle-started_on": cycle.started_on.isoformat()
+                    if cycle.started_on
+                    else "",
+                    prefix + "cycle-completed_on": cycle.completed_on.isoformat()
                     if cycle.completed_on
                     else "",
-                    "cycle-expected_updated_at": cycle.updated_at.isoformat(),
+                    prefix + "cycle-expected_updated_at": cycle.updated_at.isoformat(),
                 }
             )
             data.setlist(
-                "cycle-category_ids",
+                prefix + "cycle-category_ids",
                 [str(pk) for pk in cycle.categories.values_list("pk", flat=True)],
             )
             for member in cycle.members.all():
-                data[f"cycle-evaluation_{member.pk}"] = member.evaluation
-                data[f"cycle-member_version_{member.pk}"] = member.updated_at.isoformat()
+                data[f"{prefix}cycle-evaluation_{member.pk}"] = member.evaluation
+                data[f"{prefix}cycle-member_version_{member.pk}"] = member.updated_at.isoformat()
         form = CaptureForm(data, quick=quick)
         from django.forms.utils import ErrorDict
 
-        for choice_form in (form, *form.action_forms.values()):
+        for choice_form in (
+            form,
+            *(subform for block in form.action_blocks for subform in block.action_forms.values()),
+        ):
             choice_form._errors = ErrorDict()
         if request.headers.get("HX-Request") == "true":
-            return render(request, "diary/_cycle_action_fields.html", {"form": form.cycle_form})
+            block = next(
+                (item for item in form.action_blocks if item.index == block_index),
+                form.action_blocks[0],
+            )
+            return render(request, "diary/_cycle_action_fields.html", {"form": block.cycle_form})
         context = _list_context(request, data=QueryDict(data.get("filter_query", "")))
         context["capture_form"] = form
         context["failed"] = bool(request.FILES)
@@ -375,30 +432,41 @@ def capture(request):
         valid = valid_post(
             request,
             form,
-            photo_fields={"camera", "library", "planting-photos"},
+            photo_fields={"camera", "library", "planting-photos"}
+            | {
+                f"block{index}-planting-photos"
+                for index in submitted_block_indexes(request.POST, request.FILES)
+            },
             unexpected_photo_message=_(
                 "An unexpected photo field was submitted. No entry was saved."
             ),
         )
         if valid:
+            values = form.cleaned_data
+            actions = values["actions"]
+            # One action or none keeps the original call shape and receipt bytes.
+            write_actions = (
+                {"actions": actions, "action_uploads": values["action_uploads"]}
+                if len(actions) > 1
+                else {"action": values["action"], "planting_uploads": values["planting_uploads"]}
+            )
             try:
                 result = create_entry(
                     author=request.user,
-                    date=form.cleaned_data["date"],
-                    title=form.cleaned_data["title"],
-                    body=form.cleaned_data["body"],
-                    show_in_calendar=form.cleaned_data["show_in_calendar"],
-                    uploads=form.cleaned_data["camera"] + form.cleaned_data["library"],
-                    submission_key=form.cleaned_data["submission_key"],
+                    date=values["date"],
+                    title=values["title"],
+                    body=values["body"],
+                    show_in_calendar=values["show_in_calendar"],
+                    uploads=values["camera"] + values["library"],
+                    submission_key=values["submission_key"],
                     links=form.selected_links,
-                    action=form.cleaned_data["action"],
-                    planting_uploads=form.cleaned_data["planting_uploads"],
+                    **write_actions,
                 )
             except (SubmissionConflict, SubmissionDeleted) as exc:
                 form.add_error(None, exc)
                 status = 409
             except RegisterConflict as exc:
-                form.add_error(None, exc)
+                form.action_error(exc)
                 status = 409
             except ValidationError as exc:
                 form.action_error(exc)

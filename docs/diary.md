@@ -16,7 +16,7 @@ retries, unsaved writing and photo limits — is in [Getting started](getting-st
   has a title.
 - **Add photos** attaches photos to the observation; **Add tags** links it to a planting,
   growing area, crop or variety.
-- **Link to a planting** optionally performs one planting action in the same save; see
+- **Link to a planting** optionally performs one or more planting actions in the same save; see
   [Planting actions while writing](#planting-actions-while-writing).
 - **Show in calendar** adds the observation to the [calendar](calendar.md#what-appears);
   it is off by default, because planting events already appear there.
@@ -62,11 +62,15 @@ year, area, crop, variety and planting filters combine, and paging keeps them.
 - Without JavaScript, open the filter disclosure and submit the form.
 
 Cards show the date, optional title, author, note, photos with captions and links.
-Observation pages show compact previews; select one to open the larger image.
+Observation pages show compact previews; select one to open the larger image. When an
+observation has no photos of its own, cards and observation pages instead show the photos
+of its linked plantings, their varieties and directly linked varieties, merged without
+duplicates. The observation's own photos always win when it has any, and borrowed images
+carry no photo edit or delete actions on the observation page.
 
 ## Planting actions while writing
 
-**Link to a planting** starts collapsed. Choose one action:
+**Link to a planting** starts collapsed. Choose one action per block:
 
 - **Start a new planting** needs a crop, or derives it from the selected variety. Variety
   and area are optional. It defaults to Ongoing with the observation's date as the actual
@@ -85,11 +89,23 @@ Observation pages show compact previews; select one to open the larger image.
   and offers **Start**, **Complete**, **Reopen** and **Return to Planned**, with
   corrections between any two statuses.
 
+**Add another action** appends a second block with its own action choice, planting picker
+and fields, so a single save can record a replanting on one planting and a sowing on
+another. Each block follows the observation date for its own default dates and loads its
+own cycle details. A planting may appear in at most one block per save. A filled block can
+be minimized to a short summary while you work on the others — it still saves with its
+values — and removed again before saving; both work from the keyboard. Without JavaScript
+the form keeps today's single block and notes that adding several actions needs JavaScript.
+
 The plantings an action touches are linked automatically. One save commits the observation,
-the action, links, evaluations and photos together, and the action runs once even if it is
-retried. Editing or deleting the observation later never repeats the action.
+all actions, links, evaluations and photos together, and every action runs once even if the
+save is retried. Editing or deleting the observation later never repeats the actions.
 Without JavaScript, choose an existing planting and use **Load planting details** before
 editing cycle fields.
+
+Two limits are deliberate: a block cloned with **Add another action** keeps a native photo
+picker without the preview enhancement, and a minimized block is expanded again after a
+reload — minimizing declutters the current page and is not saved state.
 
 ## Recorded events
 
@@ -120,7 +136,8 @@ on entries you may change.
   the events the observation recorded stay in the planting history.
 - Photo captions and order are maintained as described in
   [Photos](getting-started.md#photos); editors also delete a photo from the observation
-  page with confirmation. A photo-only observation must keep one photo; add a note
-  before removing the last one.
+  page with confirmation. Images an observation borrows from linked records are maintained
+  on the record that owns them, not from the observation page. A photo-only observation
+  must keep one photo; add a note before removing the last one.
 - Record details and histories show the latest linked observations with a count and a link
   to the filtered diary.

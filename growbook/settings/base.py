@@ -163,8 +163,12 @@ FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o700
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
 PHOTO_MAX_COUNT = 10
-# Allow both capture owners; the upload handler rejects either owner's extra file.
-DATA_UPLOAD_MAX_NUMBER_FILES = 2 * PHOTO_MAX_COUNT + 1
+# At most this many "Link to a planting" action blocks in one capture save
+# (block 0 plus additional blocks); the capture form refuses more, loudly.
+DIARY_MAX_ACTION_BLOCKS = 5
+# One entry photo bucket plus one planting bucket per action block, plus margin;
+# the upload handler rejects any owner's extra file before Django's cap is hit.
+DATA_UPLOAD_MAX_NUMBER_FILES = (1 + DIARY_MAX_ACTION_BLOCKS) * PHOTO_MAX_COUNT + 1
 PHOTO_MAX_FILE_BYTES = 20 * 1024 * 1024
 PHOTO_MAX_TOTAL_BYTES = 80 * 1024 * 1024
 PHOTO_MAX_PIXELS = 50_000_000

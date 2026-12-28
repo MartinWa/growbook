@@ -245,6 +245,28 @@ def test_variety_area_planting_event_and_observation_roundtrip(client, token, cr
         assert not model.objects.filter(pk=pk).exists(), collection
 
 
+def test_an_event_kind_of_planting_out_is_accepted(client, token, crop):
+    """Every kind the garden models know is writable, planting_out included."""
+    planting = write(
+        client, token, "post", f"{API}/plantings/", {"crop": crop.pk, "start_year": 2026}
+    )
+    assert planting.status_code == 201
+    event = write(
+        client,
+        token,
+        "post",
+        f"{API}/events/",
+        {
+            "planting": planting.json()["id"],
+            "kind": "planting_out",
+            "actual_date": "2026-05-15",
+        },
+    )
+    assert event.status_code == 201
+    assert event.json()["kind"] == "planting_out"
+    assert PlantingEvent.objects.get(pk=event.json()["id"]).kind == "planting_out"
+
+
 def test_evaluations_are_read_only(client, token):
     response = write(client, token, "post", f"{API}/evaluations/", {})
     assert response.status_code == 405
