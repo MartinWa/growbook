@@ -2,8 +2,8 @@
 (() => {
   "use strict";
   const form = document.getElementById("capture-form");
-  const container = form?.querySelector("[data-action-blocks]");
-  if (!form || !container) return;
+  const blocksRoot = form?.querySelector("[data-action-blocks]");
+  if (!form || !blocksRoot) return;
   const addButton = form.querySelector("[data-action-add]");
   const save = document.getElementById("save-entry");
   const date = form.elements.namedItem("date");
@@ -376,7 +376,7 @@
     const wrapper = normalize(blockTemplate.cloneNode(true));
     rewriteNames(wrapper, index);
     wrapper.dataset.actionBlock = String(index);
-    container.append(wrapper);
+    blocksRoot.append(wrapper);
     const block = setupBlock(wrapper, index);
     blocks.set(index, block);
     added.add(index);
@@ -411,8 +411,8 @@
   }
 
   // Captured before any block is set up, so the clone source carries no listener state.
-  const blockTemplate = container.children[0].cloneNode(true);
-  for (const wrapper of [...container.children]) {
+  const blockTemplate = blocksRoot.children[0].cloneNode(true);
+  for (const wrapper of [...blocksRoot.children]) {
     const index = Number(wrapper.dataset.actionBlock || 0);
     blocks.set(index, setupBlock(wrapper, index));
   }
