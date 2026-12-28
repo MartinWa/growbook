@@ -52,6 +52,9 @@ no placeholder records are created.
   the history-preserving alternative to deletion.
 - A planting without photos of its own shows its variety's first photo on its row and in
   its detail gallery; planting photos always come first.
+- In the planting details, the crop name opens the crop's page in
+  [Garden registers](garden-registers.md#crops-and-varieties) with its varieties listed
+  underneath; the variety name opens the planting history filtered to that variety.
 
 ![A planting's details: shared cycle status, member data, events and observations](images/planting-detail.webp)
 
@@ -80,8 +83,8 @@ Planned or reopening a completed cycle.
 
 ## Events
 
-**Cultivation events** record sowing, transplanting, replanting, harvest start, harvest end
-and other milestones. Each member of a batch has its own events.
+**Cultivation events** record sowing, transplanting, replanting, planting out, harvest start,
+harvest end and other milestones. Each member of a batch has its own events.
 
 - A planned date, an actual date or both are required; they stay independent and do not
   change the growing year, the cycle status or each other.
