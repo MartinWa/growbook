@@ -8,7 +8,7 @@ from django.urls import reverse
 from core.media import private_path
 from diary.actions import PlantingEventAction
 from diary.models import DiaryEditSubmission, DiaryEntry, DiarySubmission
-from diary.services import create_entry, update_entry
+from diary.services import create_entry, update_entry, update_entry_photo
 from garden.models import PlantingEvent
 from garden.services import (
     create_area,
@@ -16,6 +16,7 @@ from garden.services import (
     create_planting,
     create_variety,
     edit_planting_event,
+    edit_register_photo,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -554,13 +555,22 @@ def test_detail_falls_back_to_linked_photos_without_edit_links(
     entry = make_entry(user, links=[("planting", planting.pk)])
     planting_photo = planting.photos.get()
     variety_photo = variety.photos.get()
+    edit_register_photo(
+        actor=user,
+        pk=variety_photo.pk,
+        caption="Synthetic borrowed caption",
+        position=0,
+        expected_updated_at=variety.updated_at,
+    )
     client.force_login(user)
     client.cookies["django_language"] = "en"
     response = client.get(entry.get_absolute_url())
     assert response.status_code == 200
     assert planting_photo.thumbnail_url in response.text
     assert variety_photo.thumbnail_url in response.text
-    assert response.text.count('alt="Photo from a linked record"') == 2
+    # Borrowed photos are numbered like own photos, and a caption keeps its provenance label.
+    assert 'alt="Photo from a linked record 1"' in response.text
+    assert 'alt="Synthetic borrowed caption · Photo from a linked record 2"' in response.text
     for photo in (planting_photo, variety_photo):
         assert reverse("diary:photo-edit", args=[photo.pk]) not in response.text
         assert reverse("diary:photo-delete", args=[photo.pk]) not in response.text
@@ -655,7 +665,8 @@ def test_list_cards_show_merged_deduplicated_fallback_photos(
     response = client.get(reverse("diary:list"))
     assert response.status_code == 200
     assert first_photo.display_url in response.text
-    assert response.text.count('alt="Photo from a linked record"') == 2
+    assert 'alt="Photo from a linked record 1"' in response.text
+    assert 'alt="Photo from a linked record 2"' in response.text
     # The shared variety photo arrives via both plantings and the direct link, shown once.
     assert response.text.count(f'src="{shared_photo.display_url}"') == 1
     assert reverse("diary:photo-edit", args=[shared_photo.pk]) not in response.text
@@ -668,6 +679,86 @@ def test_list_card_without_own_or_linked_photos_renders_no_photo_grid(client, us
     response = client.get(reverse("diary:list"))
     assert response.status_code == 200
     assert 'class="photo-grid diary-photos"' not in response.text
+
+
+def test_captioned_own_photo_alt_is_the_caption_alone_on_detail_and_cards(
+    client, user, image_upload
+):
+    entry = make_entry(user, uploads=[image_upload()])
+    photo = entry.photos.get()
+    update_entry_photo(
+        actor=user,
+        pk=photo.pk,
+        caption="Synthetic own caption",
+        position=0,
+        expected_updated_at=entry.updated_at,
+    )
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    for url in (entry.get_absolute_url(), reverse("diary:list")):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert 'alt="Synthetic own caption"' in response.text
+        assert "Photo from a linked record" not in response.text
+        assert "Observation photo" not in response.text
+
+
+def test_list_results_query_count_is_fixed(
+    client, user, garden_records, image_upload, django_assert_num_queries
+):
+    variety = create_variety(
+        actor=user,
+        crop=garden_records.crop,
+        name="Synthetic counted variety",
+        uploads=[image_upload()],
+    ).record
+    planting = create_planting(
+        actor=user,
+        crop=garden_records.crop,
+        start_year=2026,
+        variety=variety,
+        uploads=[image_upload()],
+    ).record
+    make_entry(
+        user,
+        uploads=[image_upload()],
+        links=[
+            ("area", garden_records.parent.pk),
+            ("crop", garden_records.crop.pk),
+            ("variety", variety.pk),
+            ("planting", planting.pk),
+        ],
+    )
+    create_entry(
+        author=user,
+        date=date(2026, 5, 10),
+        body="Synthetic counted fallback",
+        uploads=[],
+        submission_key=uuid4(),
+        links=[("variety", variety.pk)],
+        action=PlantingEventAction(
+            plantings=(planting.pk,), kind="sowing", actual_date=date(2026, 5, 10)
+        ),
+    )
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    # Session, user, the year choices, the filter form's area list, the page count and the
+    # page itself, one query per prefetched relation path (own photos, links, and each
+    # linked area, crop, variety and planting with its crop, variety and photos, plus the
+    # event rows with their event and planting), and the any-entries check. Merging borrowed
+    # photos reads only those prefetched caches, so the count is fixed per page, not per
+    # entry.
+    with django_assert_num_queries(23):
+        response = client.get(
+            reverse("diary:list"),
+            HTTP_HX_REQUEST="true",
+            HTTP_HX_TARGET="diary-results",
+        )
+    assert response.status_code == 200
+    assert response.text.count('<article class="panel diary-card"') == 2
+    # The entry without own photos borrowed both linked photos inside the counted render.
+    assert planting.photos.get().display_url in response.text
+    assert variety.photos.get().display_url in response.text
 
 
 def test_photo_edit_and_delete_http_paths(client, user, image_upload):

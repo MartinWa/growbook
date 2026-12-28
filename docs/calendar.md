@@ -20,7 +20,9 @@ behavior — saving, retries, navigation between pages — is in
   **Reopen task** clears the completion day and puts the task back on its planned
   date. A task may link any number of plantings, each carrying the event type a tick
   records on it, and the links are what the area, crop, variety and planting filters
-  match. A task with no plantings is a general task with no links.
+  match. A task with no plantings is a general task; one saved before the planting
+  picker existed may still carry links to an area, crop, variety or planting event
+  until it is edited.
 - **One item for the first recorded event.** When an observation records planting events,
   the calendar pairs it with the first of them and shows a single item that opens both, with
   the two icons side by side on one row and the observation's title as its text. The item
@@ -95,12 +97,14 @@ selector. The planting list shows the plantings on planned or ongoing cycles, ea
 naming crop, variety, growing area, year and label, with a search field above it that
 filters the rows as you type; several plantings can be selected together, and the chosen
 ones are listed as chips below the list. The event type is required when plantings are
-linked: ticking the task records an event of that type on each linked planting, dated the
+linked, and a chosen event type needs at least one linked planting: ticking the task
+records an event of that type on each linked planting, dated the
 day the task is done. One of the title or the note is required. **Edit task** in
 the panel changes the same fields, and **Delete task** asks for confirmation. A completed
 task keeps its completion day when it is edited. Saving an edit drops any links to growing
 areas, crops, varieties and planting events an older task may carry, because the form no
 longer offers them; planting links are kept, including one whose cycle has since finished.
+The edit form says so in a warning when an older task still carries such links.
 
 With JavaScript, clicking an empty area of an in-month day cell opens the same form with
 that cell's date preselected. Item links, buttons and inputs keep their own behavior, and
@@ -131,7 +135,9 @@ A tick keeps a date an event already has: two tasks may link one event, and the 
 tick says the event is already recorded rather than moving it. Each linked planting gets
 its own event from its own tick, so two tasks that link the same planting and are ticked
 on the same day record two events; a retried or resumed tick never records a second one,
-because every write carries a key derived from the submission.
+because every write carries a key derived from the submission. Reopening a task and
+ticking it again is a new submission with its own key, so it records a second event on
+the same planting.
 
 A tick is final. It reports one line per link, and a link that cannot be written says why
 and names the links the same tick already wrote. When a link fails — because that record
@@ -154,11 +160,15 @@ active filters, and a task appears on the day it was completed. **Add to this ye
 the same task form with the previous year's title, note, plantings and day; the date is
 always yours to choose, and saving creates an ordinary task in the shown month. The old
 link shapes are mapped onto the picker: a planting link keeps its planting and event type,
-and an outstanding event link becomes its planting with the event's type, while links to
-areas, crops, varieties and already recorded events are left out, since the form has no
-counterpart for them. Nothing is copied into the current year automatically.
+and an outstanding event link becomes its planting with the event's type, while a task's
+links to areas, crops, varieties and events it already recorded are left out, since the
+form has no counterpart for them. An event item copies its planting and type whether or
+not the event is recorded. Only plantings on a planned or ongoing cycle are preselected:
+one whose cycle has since finished is left out, because the save would refuse it. Nothing
+is copied into the current year automatically.
 
-An observation copies its planting links. Area, crop and variety tags have no counterpart
+An observation copies its planting links, again only those on a planned or ongoing cycle.
+Area, crop and variety tags have no counterpart
 in the picker, so a copy of an observation tagged only with those starts unlinked and you
 choose the record yourself.
 

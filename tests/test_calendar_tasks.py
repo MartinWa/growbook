@@ -785,6 +785,24 @@ def test_reopening_a_ticked_task_keeps_the_recorded_event(user, garden):
     assert event.actual_date == date(2026, 5, 15)
 
 
+def test_reticking_a_reopened_task_records_a_second_event(user, garden):
+    """A reopen clears only the completion day; the next tick is a new submission.
+
+    The event's receipt key derives from the tick's own submission key, so a reopened
+    task ticked again records a second event on the same planting instead of replaying
+    the first one.
+    """
+    task = make_task(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    tick(user, task, day=date(2026, 5, 15))
+    task.refresh_from_db()
+    services.reopen_task(actor=user, pk=task.pk, expected_updated_at=task.updated_at)
+    task.refresh_from_db()
+    result = tick(user, task, day=date(2026, 5, 20))
+    assert result.outcomes[0].written
+    events = PlantingEvent.objects.filter(planting=garden["planting"]).order_by("actual_date")
+    assert [event.actual_date for event in events] == [date(2026, 5, 15), date(2026, 5, 20)]
+
+
 def test_a_retried_tick_replays_its_receipt_and_writes_nothing_twice(user, garden):
     event = create_planting_event(
         actor=user, planting=garden["planting"], kind="sowing", planned_date=date(2026, 5, 12)

@@ -139,8 +139,9 @@ def _normalize_links(links):
 
     A planting link may be a three-tuple ``("planting", pk, kind)``; a two-tuple or a
     model instance carries no kind, which keeps receipts stored before event kinds
-    existed replayable. The kind is checked on write, not here, so a retried submission
-    still reaches its receipt.
+    existed replayable. The kind is validated here — it must sit on a planting link and
+    name a known event type — while the record itself, and a planting's cycle state,
+    are checked on write, so a retried submission still reaches its receipt.
     """
     normalized = {}
     for target in links:

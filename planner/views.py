@@ -17,6 +17,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from core.forms import DeleteForm, form_error, valid_post
 from diary.models import DiaryLink
+from garden.models import Planting, PlantingCycle
 
 from . import queries, services
 from .forms import CalendarFilterForm, TaskActionForm, TaskForm, parse_link
@@ -292,37 +293,45 @@ def _source_task_values(item, year, month):
     The form offers plantings and one event type only, so older link shapes are mapped
     onto those: a planting link keeps its planting and kind, an outstanding event link
     becomes its planting with the event's kind, and area, crop, variety and recorded
-    event links have no counterpart and are left out.
+    event links have no counterpart and are left out. Only plantings on a planned or
+    ongoing cycle are copied, because the save refuses any other: a planting whose cycle
+    has since finished is left out rather than preselected and then refused.
     """
     day = min(item.day.day, queries.month_bounds(year, month)[1].day)
-    plantings = []
-    kinds = set()
+    candidates = []
     if item.task is not None:
         title = item.task.title
         note = item.task.note
         for link in item.task.links.all():
             if link.planting_id is not None:
-                plantings.append(link.planting_id)
-                kinds.add(link.event_kind)
+                candidates.append((link.planting_id, link.event_kind))
             elif link.event_id is not None and link.event.actual_date is None:
                 # A recorded event belongs to the year that recorded it, so a copy does
                 # not carry that link forward; an outstanding one may still be the work
                 # this task is for.
-                plantings.append(link.event.planting_id)
-                kinds.add(link.event.kind)
+                candidates.append((link.event.planting_id, link.event.kind))
     elif item.event is not None:
         planting = item.event.planting
         title = f"{item.event.get_kind_display()}: {planting.label or planting.crop}"
         note = item.event.note
-        plantings.append(planting.pk)
-        kinds.add(item.event.kind)
+        candidates.append((planting.pk, item.event.kind))
     else:
         title = item.entry.title
         note = item.entry.body.strip()
         # The calendar prefetches planting links only, and that cached queryset is
         # what ``entry.links`` returns, so ask the table for every link kind.
         entry_links = list(DiaryLink.objects.filter(entry=item.entry))
-        plantings.extend(link.planting_id for link in entry_links if link.planting_id is not None)
+        candidates.extend(
+            (link.planting_id, None) for link in entry_links if link.planting_id is not None
+        )
+    open_pks = set(
+        Planting.objects.filter(
+            pk__in={pk for pk, _kind in candidates},
+            cycle__status__in=[PlantingCycle.Status.PLANNED, PlantingCycle.Status.ONGOING],
+        ).values_list("pk", flat=True)
+    )
+    kept = [(pk, kind) for pk, kind in candidates if pk in open_pks]
+    kinds = {kind for _pk, kind in kept}
     kind = kinds.pop() if len(kinds) == 1 else None
     initial = _task_initial(
         planned_date=date(year, month, day),
@@ -330,7 +339,7 @@ def _source_task_values(item, year, month):
         note=note,
         event_kind=kind or "",
     )
-    initial["plantings"] = [f"planting-{pk}" for pk in dict.fromkeys(plantings)]
+    initial["plantings"] = [f"planting-{pk}" for pk in dict.fromkeys(pk for pk, _kind in kept)]
     return initial
 
 
@@ -432,6 +441,16 @@ def _task_write(request, form, context, *, record):
 def task_edit(request, pk):
     record = get_object_or_404(PlannedTask, pk=pk)
     links = list(record.links.all())
+    if request.method == "GET" and any(link.planting_id is None for link in links):
+        # The form offers plantings only, so a save drops the older link shapes; say so
+        # when the form is opened rather than after the reader has saved.
+        messages.warning(
+            request,
+            _(
+                "Saving this task drops its links to growing areas, crops, varieties and "
+                "planting events, which this form no longer offers; planting links are kept."
+            ),
+        )
     current_links = tuple(_link_address(link) for link in links)
     # The form carries one event type for all of a task's plantings; preselect it when
     # the linked rows agree, and let the reader choose when they do not.

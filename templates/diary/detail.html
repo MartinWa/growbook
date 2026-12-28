@@ -29,7 +29,7 @@
   <div class="photo-grid entry-photos">
   {% for photo in entry.display_photos %}
   <figure>
-    <a href="{{ photo.get_absolute_url }}"><img src="{{ photo.thumbnail_url }}" loading="lazy" alt="{% if photo.caption %}{{ photo.caption }}{% elif entry.photos_are_fallback %}{% translate 'Photo from a linked record' %}{% else %}{% translate 'Observation photo' %} {{ forloop.counter }}{% endif %}"></a>
+    <a href="{{ photo.get_absolute_url }}"><img src="{{ photo.thumbnail_url }}" loading="lazy" alt="{% if photo.caption %}{{ photo.caption }}{% if entry.photos_are_fallback %} · {% translate 'Photo from a linked record' %} {{ forloop.counter }}{% endif %}{% elif entry.photos_are_fallback %}{% translate 'Photo from a linked record' %} {{ forloop.counter }}{% else %}{% translate 'Observation photo' %} {{ forloop.counter }}{% endif %}"></a>
     {% if photo.caption or can_edit and not entry.photos_are_fallback %}<figcaption>
       {% if photo.caption %}{{ photo.caption }}{% if can_edit and not entry.photos_are_fallback %} · {% endif %}{% endif %}
       {% if can_edit and not entry.photos_are_fallback %}

@@ -12,7 +12,7 @@
   <legend>{{ field.label }} <span class="field-requirement">{% if field.field.required %}{% translate '(required)' %}{% else %}{% translate '(optional)' %}{% endif %}</span></legend>
   <input type="search" data-planting-search hidden aria-label="{% translate 'Filter plantings' %}">
   {{ field }}
-  <p class="field-help" data-planting-no-results hidden>{% translate 'No plantings match your filter.' %}</p>
+  <p class="field-help" data-planting-no-results role="status" hidden>{% translate 'No plantings match your filter.' %}</p>
   <ul class="planting-picker-chips" data-planting-chips hidden></ul>
   {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="field-help">{{ field.help_text }}</p>{% endif %}
   <div class="field-errors" id="{{ field.auto_id }}_errors" data-form-field-errors="{{ field.html_name }}">{{ field.errors }}</div>

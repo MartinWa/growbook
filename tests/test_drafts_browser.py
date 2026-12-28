@@ -155,6 +155,38 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     expect(page.locator("#id_title")).to_have_value("Synthetic recovered task" if editing else "")
 
 
+def test_a_legacy_task_draft_with_the_old_link_field_keeps_the_writing(page, live_server):
+    page.goto(live_server.url + "/calendar/2026/5/tasks/new/")
+    ready(page)
+    page.locator("#id_title").fill("Synthetic legacy task")
+    page.locator("#id_note").fill(WRITING)
+    key, snapshot = next(iter(drafts(page).items()))
+    # A snapshot written before the planting picker still names the old "link" field.
+    snapshot["fields"]["link"] = ["area-7", "planting-3"]
+    # Clear the form so pagehide's final flush cannot replace the legacy fixture.
+    page.locator("#id_title").fill("")
+    page.locator("#id_note").fill("")
+    page.evaluate(
+        "prefix => Object.keys(sessionStorage)"
+        ".filter(key => key.startsWith(prefix))"
+        ".forEach(key => sessionStorage.removeItem(key))",
+        PREFIX,
+    )
+    page.add_init_script(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(json.dumps(snapshot))})"
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator("#id_title")).to_have_value("Synthetic legacy task")
+    expect(page.locator("#id_note")).to_have_value(WRITING)
+    expect(page.locator("[data-draft-status]")).to_contain_text("was restored")
+    # The old link values have no control on the current form: skipped, not applied.
+    expect(page.locator('[name="link"]')).to_have_count(0)
+    expect(page.locator('input[name="plantings"]:checked')).to_have_count(0)
+    # The snapshot validated, so the draft is kept rather than deleted as invalid.
+    assert drafts(page)[key]["fields"]["link"] == ["area-7", "planting-3"]
+
+
 def test_immediate_paste_reload_unicode_key_recovery_and_keyboard_discard(page):
     key = token(page)
     warnings = []

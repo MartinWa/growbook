@@ -207,6 +207,11 @@ class TaskForm(forms.Form):
             raise forms.ValidationError(_("Enter a title or a note for this task."))
         if cleaned.get("plantings") and not cleaned.get("event_kind"):
             self.add_error("event_kind", _("Choose an event type for the linked plantings."))
+        if cleaned.get("event_kind") and not cleaned.get("plantings"):
+            self.add_error(
+                "event_kind",
+                _("Choose at least one planting for the event type, or clear the event type."),
+            )
         return cleaned
 
     @property

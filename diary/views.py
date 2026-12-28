@@ -47,10 +47,23 @@ ENTRY_RELATIONS = (
     "events__planting__crop",
 )
 
+# Edit and delete read only the entry's own photos, never photos borrowed from linked
+# records, so they skip the linked photo paths the list and detail pages prefetch.
+EDIT_ENTRY_RELATIONS = (
+    "photos",
+    "links__area",
+    "links__crop",
+    "links__variety__crop",
+    "links__planting__crop",
+    "events__event",
+    "events__planting__crop",
+)
+
 
 def _editable_entry(request, pk):
     entry = get_object_or_404(
-        DiaryEntry.objects.select_related("author").prefetch_related(*ENTRY_RELATIONS), pk=pk
+        DiaryEntry.objects.select_related("author").prefetch_related(*EDIT_ENTRY_RELATIONS),
+        pk=pk,
     )
     if not can_edit_entry(request.user, entry):
         raise PermissionDenied

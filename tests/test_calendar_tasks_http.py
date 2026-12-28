@@ -506,6 +506,22 @@ def test_a_task_with_plantings_needs_an_event_kind(client, user, garden):
     assert not PlannedTask.objects.exists()
 
 
+def test_an_event_kind_without_plantings_is_refused(client, user):
+    """The reverse direction too: a chosen kind with no planting selected saves nothing."""
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(event_kind="sowing"),
+    )
+    assert response.status_code == 422
+    assert (
+        b"Choose at least one planting for the event type, or clear the event type."
+        in response.content
+    )
+    assert not PlannedTask.objects.exists()
+
+
 def test_the_task_form_offers_only_plantings_on_open_cycles(client, user, garden):
     finished = create_planting(
         actor=user,
@@ -620,6 +636,34 @@ def test_editing_a_task_drops_its_register_links_and_keeps_planting_links(client
     assert [(link.planting_id, link.event_kind) for link in links] == [
         (garden.planting.pk, "sowing")
     ]
+
+
+def test_the_edit_form_warns_that_saving_drops_an_old_tasks_other_links(client, user, garden):
+    """The drop is intended, but the reader is told about it when the form opens."""
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    planted = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic planted task",
+        links=(("planting", garden.planting.pk, "sowing"),),
+    ).task
+    page = client.get(reverse("planner:task-edit", args=[planted.pk]))
+    assert page.status_code == 200
+    assert b"Saving this task drops" not in page.content
+
+    legacy = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic legacy task",
+        links=(("area", garden.area.pk),),
+    ).task
+    page = client.get(reverse("planner:task-edit", args=[legacy.pk]))
+    assert page.status_code == 200
+    assert (
+        b"Saving this task drops its links to growing areas, crops, varieties and "
+        b"planting events" in page.content
+    )
 
 
 def test_the_to_do_panel_lists_planned_work_with_a_tick(client, user, garden):
@@ -782,6 +826,42 @@ def test_copying_a_previous_year_task_maps_its_links_onto_the_picker(client, use
     page = client.get(url, {"from": f"task-{task.pk}"})
     assert page.context["form"]["plantings"].value() == [f"planting-{garden.planting.pk}"]
     assert page.context["form"].initial["event_kind"] == "planting_out"
+
+
+def test_copying_a_task_leaves_out_a_planting_whose_cycle_has_finished(client, user, garden):
+    """A copy preselects only what the save would accept, so a finished cycle is left out."""
+    finished = create_planting(
+        actor=user, crop=garden.crop, start_year=2025, label="Synthetic finished batch"
+    ).record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2025, 5, 4),
+        title="Synthetic copying",
+        links=(("planting", finished.pk, "sowing"),),
+    ).task
+    cycle = PlantingCycle.objects.get(pk=finished.cycle_id)
+    started = transition_cycle(
+        actor=user,
+        pk=cycle.pk,
+        action="start",
+        date=date(2025, 5, 1),
+        expected_updated_at=cycle.updated_at,
+    ).record
+    transition_cycle(
+        actor=user,
+        pk=cycle.pk,
+        action="complete",
+        date=date(2025, 9, 30),
+        expected_updated_at=started.updated_at,
+    )
+    client.force_login(user)
+    page = client.get(reverse("planner:task-new", args=[2026, 5]), {"from": f"task-{task.pk}"})
+    assert page.status_code == 200
+    # Neither the picker value nor the event kind is carried over for a planting the
+    # save would refuse, and the finished planting is not even offered as a choice.
+    assert not page.context["form"]["plantings"].value()
+    assert page.context["form"].initial["event_kind"] == ""
+    assert f'value="planting-{finished.pk}"' not in page.content.decode()
 
 
 def test_a_tick_that_stops_partway_is_finished_with_the_day_it_began(

@@ -431,6 +431,61 @@ def test_day_cell_task_shortcut_preserves_items_and_survives_filtering(
         expect(page.locator("input[name=planned_date]")).to_have_value("2026-05-12")
 
 
+def test_shift_clicking_a_day_cell_leaves_the_url_unchanged(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        url = page.url
+        cell = page.locator('.calendar-day[data-date="2026-05-12"]')
+        cell.click(modifiers=["Shift"])
+        expect(page).to_have_url(url)
+        # The cell is live: an unmodified click opens the task form as usual.
+        cell.click()
+        task_url = reverse("planner:task-new", args=[2026, 5]) + "?date=2026-05-12"
+        expect(page).to_have_url(live_server.url + task_url)
+
+
+def test_selecting_a_day_cells_text_does_not_open_the_task_form(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        url = page.url
+        cell = page.locator('.calendar-day[data-date="2026-05-12"]')
+        box = cell.bounding_box()
+        assert box is not None
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        # The selection is set between press and release so the click the release fires
+        # carries it, as a drag-release does; a press alone may or may not collapse one.
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.evaluate(
+            """() => {
+                const number = document.querySelector(
+                    '.calendar-day[data-date="2026-05-12"] .calendar-day-number'
+                );
+                const range = document.createRange();
+                range.selectNodeContents(number);
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }"""
+        )
+        assert page.evaluate("window.getSelection().toString()")
+        page.mouse.up()
+        expect(page).to_have_url(url)
+        # The cell is live: with the selection cleared, a plain click opens the task form.
+        # A press on non-text cell area does not collapse a selection on its own.
+        page.evaluate("window.getSelection().removeAllRanges()")
+        assert page.evaluate("window.getSelection().toString()") == ""
+        cell.click()
+        task_url = reverse("planner:task-new", args=[2026, 5]) + "?date=2026-05-12"
+        expect(page).to_have_url(live_server.url + task_url)
+
+
 def test_the_planting_picker_filters_as_you_type_and_saves_several(
     browser_endpoint, live_server, user, garden
 ):

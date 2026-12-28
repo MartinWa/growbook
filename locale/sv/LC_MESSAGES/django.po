@@ -2915,6 +2915,17 @@ msgstr "Plantering på odlingsplatsen"
 msgid "Choose an event type for the linked plantings."
 msgstr "Välj en händelsetyp för de länkade odlingarna."
 
+msgid "Choose at least one planting for the event type, or clear the event type."
+msgstr "Välj minst en odling för händelsetypen, eller rensa händelsetypen."
+
+msgid ""
+"Saving this task drops its links to growing areas, crops, varieties and "
+"planting events, which this form no longer offers; planting links are kept."
+msgstr ""
+"Om du sparar uppgiften tas dess kopplingar till odlingsytor, grödor, sorter "
+"och odlingshändelser bort, eftersom formuläret inte längre erbjuder dem; "
+"kopplingar till odlingar behålls."
+
 msgid "An event type can only be set on a planting link."
 msgstr "En händelsetyp kan bara anges för en länkad odling."
 
