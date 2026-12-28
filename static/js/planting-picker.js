@@ -1,13 +1,19 @@
-/* Searchable planting picker: a live filter over the checkbox list, with selected chips. */
+/* Searchable planting picker: a collapsed popover panel over the checkbox list, with selected chips. */
 (() => {
   "use strict";
+  if (!("showPopover" in HTMLElement.prototype)) return;
   document.querySelectorAll("[data-planting-picker]").forEach(picker => {
+    const form = picker.closest("form");
+    const trigger = picker.querySelector("[data-planting-trigger]");
+    const panel = picker.querySelector("[data-planting-panel]");
     const search = picker.querySelector("[data-planting-search]");
-    if (!search || !picker.querySelector("input[type=checkbox]")) return;
     const noResults = picker.querySelector("[data-planting-no-results]");
     const chips = picker.querySelector("[data-planting-chips]");
-    const form = picker.closest("form");
+    const count = picker.querySelector("[data-planting-count]");
+    if (!form || !trigger || !panel || !search || !picker.querySelector("input[type=checkbox]")) return;
     let rows = [];
+    let anchor;
+    let openAtPointerDown = false;
 
     function normalize(text) {
       return text.normalize("NFC").toLocaleLowerCase(document.documentElement.lang);
@@ -33,17 +39,17 @@
         const row = rowOf(input);
         return { input, row, text: row.textContent.replace(/\s+/g, " ").trim() };
       });
-      rows.forEach(row => row.input.addEventListener("change", syncChips));
     }
 
     function filter() {
       const terms = normalize(search.value).trim().split(/\s+/).filter(Boolean);
-      let count = 0;
+      let visible = 0;
       for (const row of rows) {
         row.row.hidden = !terms.every(term => normalize(row.text).includes(term));
-        if (!row.row.hidden) count++;
+        if (!row.row.hidden) visible++;
       }
-      if (noResults) noResults.hidden = count > 0;
+      if (noResults) noResults.hidden = visible > 0;
+      if (count) count.textContent = `${visible} ${picker.dataset.matches}`;
     }
 
     function syncChips() {
@@ -62,6 +68,7 @@
         remove.addEventListener("click", () => {
           row.input.checked = false;
           row.input.dispatchEvent(new Event("change", { bubbles: true }));
+          trigger.focus({ preventScroll: true });
         });
         chip.append(remove);
         chips.append(chip);
@@ -69,15 +76,106 @@
       chips.hidden = !chips.children.length;
     }
 
-    // The search field and chips are enhancements; without script the checkbox list stands.
-    search.hidden = false;
+    function isOpen() { return panel.matches(":popover-open"); }
+    function close(returnFocus = false) {
+      if (isOpen()) panel.hidePopover();
+      if (returnFocus) trigger.focus({ preventScroll: true });
+    }
+    function position() {
+      const viewport = window.visualViewport;
+      const topEdge = viewport?.offsetTop || 0;
+      const leftEdge = viewport?.offsetLeft || 0;
+      const heightAvailable = viewport?.height || innerHeight;
+      const widthAvailable = viewport?.width || innerWidth;
+      const below = topEdge + heightAvailable - anchor.bottom - 18;
+      const above = anchor.top - topEdge - 18;
+      const width = Math.min(Math.max(anchor.width, 360), widthAvailable - 24);
+      // Leave room for actual choices below the search and above Done, even when the
+      // trigger sits near the middle of a short viewport.
+      const height = Math.min(520, Math.max(400, above, below), heightAvailable - 24);
+      const openBelow = below >= Math.min(360, height) || below >= above;
+      const top = openBelow ? anchor.bottom + 6 : anchor.top - height - 6;
+      panel.style.width = `${width}px`;
+      panel.style.height = `${height}px`;
+      panel.style.left = `${Math.max(leftEdge + 12, Math.min(anchor.left, leftEdge + widthAvailable - width - 12))}px`;
+      panel.style.top = `${Math.max(topEdge + 12, Math.min(top, topEdge + heightAvailable - height - 12))}px`;
+    }
+    function show(keyboard) {
+      // Snapshot the anchor once: chip changes must not move an open picker.
+      anchor = trigger.getBoundingClientRect();
+      position();
+      panel.showPopover();
+      (keyboard ? search : trigger).focus({ preventScroll: true });
+    }
+
+    trigger.addEventListener("pointerdown", () => { openAtPointerDown = isOpen(); });
+    trigger.addEventListener("click", event => {
+      // Light dismiss may already have hidden the panel on the pointerdown outside it, so
+      // a mouse click decides from the state the press started with; a keyboard click
+      // (detail 0) never light-dismisses and reads the current state.
+      if (event.detail === 0 ? isOpen() : openAtPointerDown) close();
+      else show(event.detail === 0);
+    });
+    panel.addEventListener("beforetoggle", event => {
+      trigger.setAttribute("aria-expanded", String(event.newState === "open"));
+    });
+    panel.addEventListener("mousedown", event => {
+      // A row's text otherwise focuses the fieldset's tabindex=-1 ancestor before its
+      // label activates the checkbox, moving focus mid-click.
+      if (event.button === 0 && event.target.closest("label")) event.preventDefault();
+    });
+    form.addEventListener("keydown", event => {
+      if (event.key === "Escape" && isOpen()) { event.preventDefault(); close(true); }
+    });
+    form.addEventListener("focusout", event => {
+      // Label activation briefly clears focus; a null relatedTarget must not close it.
+      if (event.relatedTarget && event.relatedTarget !== trigger && !picker.contains(event.relatedTarget)) close();
+    });
+    form.addEventListener("click", event => {
+      // An error summary link can name a checkbox inside the collapsed panel: open it first.
+      const link = event.target.closest(".error-summary a");
+      const href = link?.getAttribute("href");
+      if (!href?.startsWith("#")) return;
+      const target = panel.querySelector(href);
+      if (!target) return;
+      event.preventDefault();
+      if (!isOpen()) show(true);
+      target.focus();
+    });
+    form.addEventListener("form:busy", () => close());
+    picker.querySelector("[data-planting-done]").addEventListener("click", () => close(true));
     search.addEventListener("input", filter);
-    form?.addEventListener("draft:restored", () => {
+    search.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      // Enter moves to the first matching choice instead of submitting the form.
+      event.preventDefault();
+      const first = rows.find(row => !row.row.hidden);
+      if (first) {
+        first.input.focus({ preventScroll: true });
+        first.row.scrollIntoView({ block: "nearest" });
+      }
+    });
+    // One delegated listener: a draft restore can recreate checkbox rows.
+    picker.addEventListener("change", event => {
+      if (event.target.matches("input[type=checkbox]")) syncChips();
+    });
+    form.addEventListener("draft:restored", () => {
       collect();
       filter();
       syncChips();
     });
+    function resized() { if (isOpen()) position(); }
+    window.addEventListener("resize", resized);
+    window.visualViewport?.addEventListener("resize", resized);
+    window.visualViewport?.addEventListener("scroll", resized);
+
+    // The trigger, search and footer are enhancements; without script the checkbox list stands.
+    panel.setAttribute("popover", "auto");
+    picker.classList.add("tags-enhanced");
+    picker.querySelectorAll("[data-planting-search-panel], [data-planting-footer]").forEach(node => { node.hidden = false; });
+    trigger.hidden = false;
     collect();
+    filter();
     syncChips();
   });
 })();

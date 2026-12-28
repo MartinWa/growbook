@@ -112,7 +112,10 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     page.locator("#id_planned_date").fill(planned_date)
     page.locator("#id_title").fill("Synthetic recovered task")
     page.locator("#id_note").fill(WRITING)
+    # The planting list sits behind its button until the panel is opened.
+    page.locator("[data-planting-trigger]").click()
     page.locator(box).check()
+    page.locator("[data-planting-done]").click()
     page.locator("#id_event_kind").select_option("sowing")
     key = token(page)
     version = page.locator('[name="expected_updated_at"]').input_value()
@@ -130,6 +133,8 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     expect(page.locator("#id_note")).to_have_value(WRITING)
     expect(page.locator("#id_planned_date")).to_have_value(planned_date)
     expect(page.locator(box)).to_be_checked()
+    # The restored selection shows as a chip outside the collapsed panel.
+    expect(page.locator("[data-planting-chips] li")).to_have_count(1)
     expect(page.locator("#id_event_kind")).to_have_value("sowing")
     assert token(page) == key
     assert page.locator('[name="expected_updated_at"]').input_value() == version
@@ -137,6 +142,7 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     ready(page)
     expect(page.locator("#id_note")).to_have_value(WRITING)
     expect(page.locator(box)).to_be_checked()
+    expect(page.locator("[data-planting-chips] li")).to_have_count(1)
     assert token(page) == key
     page.locator("#id_planned_date").fill("2026-05-14")
     page.locator('#task-form button[type="submit"]').click()

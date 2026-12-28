@@ -540,6 +540,14 @@ def test_the_task_form_offers_only_plantings_on_open_cycles(client, user, garden
     # The search field and the event-type selector are separate from the checkbox list.
     assert "data-planting-search" in new
     assert 'name="event_kind"' in new
+    # The collapse is applied by script: the served markup hides the trigger and the
+    # search behind it, and the panel is a plain in-flow div with no popover attribute,
+    # so without JavaScript the plain checkbox list stands.
+    assert re.search(r"<button[^>]*data-planting-trigger[^>]*hidden>", new)
+    assert "data-planting-chips" in new
+    assert "data-planting-done" in new
+    panel_tag = re.search(r"<div[^>]*data-planting-panel[^>]*>", new).group(0)
+    assert " popover" not in panel_tag
     # The event type is required only when plantings are linked, and its marker says so
     # rather than calling the field optional.
     assert "(required when plantings are linked)" in new

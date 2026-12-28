@@ -8,12 +8,25 @@
   <div class="field-errors" id="{{ field.auto_id }}_errors" data-form-field-errors="{{ field.html_name }}">{{ field.errors }}</div>
 </fieldset>
 {% elif field.name == 'plantings' %}
-<fieldset class="field planting-picker" id="{{ field.auto_id }}_group" tabindex="-1" data-field-name="{{ field.name }}" data-planting-picker data-planting-remove="{% translate 'Remove' %}" aria-describedby="{{ field.auto_id }}_errors">
+{# Panel reuses the diary tag picker's classes; planting-picker.js applies the collapse, so without script the plain list stands. #}
+<fieldset class="field planting-picker" id="{{ field.auto_id }}_group" tabindex="-1" data-field-name="{{ field.name }}" data-planting-picker data-planting-remove="{% translate 'Remove' %}" data-matches="{% translate 'matches' %}" aria-describedby="{{ field.auto_id }}_errors">
   <legend>{{ field.label }} <span class="field-requirement">{% if field.field.required %}{% translate '(required)' %}{% else %}{% translate '(optional)' %}{% endif %}</span></legend>
-  <input type="search" data-planting-search hidden aria-label="{% translate 'Filter plantings' %}">
-  {{ field }}
-  <p class="field-help" data-planting-no-results role="status" hidden>{% translate 'No plantings match your filter.' %}</p>
-  <ul class="planting-picker-chips" data-planting-chips hidden></ul>
+  <ul class="tag-chips" data-planting-chips aria-label="{% translate 'Selected plantings' %}" hidden></ul>
+  <button type="button" data-planting-trigger class="btn btn-outline" aria-controls="{{ field.auto_id }}_choices" aria-expanded="false" hidden>+ {% translate 'Add plantings' %}</button>
+  <div id="{{ field.auto_id }}_choices" data-planting-panel data-tag-popover role="group" aria-label="{% translate 'Add plantings' %}">
+    <div data-planting-search-panel class="tag-search" hidden>
+      <label for="{{ field.auto_id }}_search" class="visually-hidden">{% translate 'Filter plantings' %}</label>
+      <input id="{{ field.auto_id }}_search" data-planting-search type="search" autocomplete="off" placeholder="{% translate 'Filter plantings' %}">
+    </div>
+    <div class="tag-options">
+      {{ field }}
+      <p class="field-help" data-planting-no-results role="status" hidden>{% translate 'No plantings match your filter.' %}</p>
+    </div>
+    <div data-planting-footer class="tag-footer" hidden>
+      <span data-planting-count role="status"></span>
+      <button data-planting-done type="button" class="btn btn-ghost">{% translate 'Done' %}</button>
+    </div>
+  </div>
   {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="field-help">{{ field.help_text }}</p>{% endif %}
   <div class="field-errors" id="{{ field.auto_id }}_errors" data-form-field-errors="{{ field.html_name }}">{{ field.errors }}</div>
 </fieldset>

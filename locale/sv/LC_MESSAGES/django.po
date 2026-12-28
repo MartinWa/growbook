@@ -475,6 +475,12 @@ msgstr "Redigera"
 msgid "Add tags"
 msgstr "Lägg till taggar"
 
+msgid "Add plantings"
+msgstr "Lägg till odlingar"
+
+msgid "Selected plantings"
+msgstr "Valda odlingar"
+
 msgid "Search tags"
 msgstr "Sök taggar"
 

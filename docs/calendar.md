@@ -92,19 +92,23 @@ cannot read is not found rather than silently ignored.
 ## Writing a task
 
 **New task** in the control row, beside the month navigation and the filters, opens a
-form with a date, an optional title, an optional note, a planting list and an event-type
-selector. The planting list shows the plantings on planned or ongoing cycles, each row
-naming crop, variety, growing area, year and label, with a search field above it that
-filters the rows as you type; several plantings can be selected together, and the chosen
-ones are listed as chips below the list. The event type is required when plantings are
-linked, and a chosen event type needs at least one linked planting: ticking the task
-records an event of that type on each linked planting, dated the
-day the task is done. One of the title or the note is required. **Edit task** in
-the panel changes the same fields, and **Delete task** asks for confirmation. A completed
-task keeps its completion day when it is edited. Saving an edit drops any links to growing
-areas, crops, varieties and planting events an older task may carry, because the form no
-longer offers them; planting links are kept, including one whose cycle has since finished.
-The edit form says so in a warning when an older task still carries such links.
+form with a date, an optional title, an optional note, a planting picker and an
+event-type selector. The planting list is collapsed behind an **Add plantings** button:
+the button opens a panel holding the list, a search field that filters the rows as you
+type and a **Done** button that closes the panel again, and **Escape** closes the panel
+and returns focus to the button. The list shows the plantings on planned or ongoing
+cycles, each row naming crop, variety, growing area, year and label; several plantings
+can be selected together, and the chosen ones are listed as chips outside the panel,
+visible and removable while the list is collapsed. Without JavaScript the button stays
+hidden and the plain checkbox list is shown. The event type is required when plantings
+are linked, and a chosen event type needs at least one linked planting: ticking the task
+records an event of that type on each linked planting, dated the day the task is done.
+One of the title or the note is required. **Edit task** in the panel changes the same
+fields, and **Delete task** asks for confirmation. A completed task keeps its completion
+day when it is edited. Saving an edit drops any links to growing areas, crops, varieties
+and planting events an older task may carry, because the form no longer offers them;
+planting links are kept, including one whose cycle has since finished. The edit form says
+so in a warning when an older task still carries such links.
 
 With JavaScript, clicking an empty area of an in-month day cell opens the same form with
 that cell's date preselected. Item links, buttons and inputs keep their own behavior, and
