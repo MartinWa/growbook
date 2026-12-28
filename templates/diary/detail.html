@@ -25,13 +25,14 @@
     </ul>
   </section>
   {% endif %}
+  {% if entry.display_photos %}
   <div class="photo-grid entry-photos">
-  {% for photo in entry.photos.all %}
+  {% for photo in entry.display_photos %}
   <figure>
-    <a href="{{ photo.get_absolute_url }}"><img src="{{ photo.thumbnail_url }}" loading="lazy" alt="{% if photo.caption %}{{ photo.caption }}{% else %}{% translate 'Observation photo' %} {{ forloop.counter }}{% endif %}"></a>
-    {% if photo.caption or can_edit %}<figcaption>
-      {% if photo.caption %}{{ photo.caption }}{% if can_edit %} · {% endif %}{% endif %}
-      {% if can_edit %}
+    <a href="{{ photo.get_absolute_url }}"><img src="{{ photo.thumbnail_url }}" loading="lazy" alt="{% if photo.caption %}{{ photo.caption }}{% elif entry.photos_are_fallback %}{% translate 'Photo from a linked record' %}{% else %}{% translate 'Observation photo' %} {{ forloop.counter }}{% endif %}"></a>
+    {% if photo.caption or can_edit and not entry.photos_are_fallback %}<figcaption>
+      {% if photo.caption %}{{ photo.caption }}{% if can_edit and not entry.photos_are_fallback %} · {% endif %}{% endif %}
+      {% if can_edit and not entry.photos_are_fallback %}
       <a href="{% url 'diary:photo-edit' photo.pk %}">{% translate 'Edit photo details' %}</a>
       <a href="{% url 'diary:photo-delete' photo.pk %}">{% translate 'Delete photo' %}</a>
       {% endif %}
@@ -39,6 +40,7 @@
   </figure>
   {% endfor %}
   </div>
+  {% endif %}
   {% if can_edit %}
   <div class="form-actions entry-actions">
     <a class="btn btn-primary" href="{% url 'diary:edit' entry.pk %}">{% translate 'Edit' %}</a>

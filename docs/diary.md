@@ -62,7 +62,11 @@ year, area, crop, variety and planting filters combine, and paging keeps them.
 - Without JavaScript, open the filter disclosure and submit the form.
 
 Cards show the date, optional title, author, note, photos with captions and links.
-Observation pages show compact previews; select one to open the larger image.
+Observation pages show compact previews; select one to open the larger image. When an
+observation has no photos of its own, cards and observation pages instead show the photos
+of its linked plantings, their varieties and directly linked varieties, merged without
+duplicates. The observation's own photos always win when it has any, and borrowed images
+carry no photo edit or delete actions on the observation page.
 
 ## Planting actions while writing
 
@@ -120,7 +124,8 @@ on entries you may change.
   the events the observation recorded stay in the planting history.
 - Photo captions and order are maintained as described in
   [Photos](getting-started.md#photos); editors also delete a photo from the observation
-  page with confirmation. A photo-only observation must keep one photo; add a note
-  before removing the last one.
+  page with confirmation. Images an observation borrows from linked records are maintained
+  on the record that owns them, not from the observation page. A photo-only observation
+  must keep one photo; add a note before removing the last one.
 - Record details and histories show the latest linked observations with a count and a link
   to the filtered diary.

@@ -128,6 +128,33 @@ def test_edit_post_updates_title_note_and_links(client, user, garden_records):
     assert record.links.count() == 4
 
 
+def test_capture_post_links_several_plantings_in_one_save(client, user, garden_records):
+    second = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, label="Synthetic second"
+    ).record
+    third = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, label="Synthetic third"
+    ).record
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-05-09",
+            "body": "Synthetic observation",
+            "link_plantings": [garden_records.planting.pk, second.pk, third.pk],
+        },
+    )
+    assert response.status_code == 302
+    entry = DiaryEntry.objects.get()
+    assert response.url == entry.get_absolute_url()
+    assert set(entry.links.values_list("planting_id", flat=True)) == {
+        garden_records.planting.pk,
+        second.pk,
+        third.pk,
+    }
+
+
 def test_edit_post_htmx_redirects_without_rendering_the_form(client, user):
     record = make_entry(user)
     client.force_login(user)
@@ -488,6 +515,159 @@ def test_photo_page_shows_edit_actions_only_to_editors(
     assert edit_url not in response.text
     assert delete_url not in response.text
     assert photo.original_url in response.text
+
+
+def test_detail_prefers_own_photos_over_linked_fallback(client, user, garden_records, image_upload):
+    planting = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, uploads=[image_upload()]
+    ).record
+    entry = make_entry(user, uploads=[image_upload()], links=[("planting", planting.pk)])
+    own = entry.photos.get()
+    linked = planting.photos.get()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    assert 'alt="Observation photo 1"' in response.text
+    assert own.thumbnail_url in response.text
+    assert linked.thumbnail_url not in response.text
+    assert reverse("diary:photo-edit", args=[own.pk]) in response.text
+    assert reverse("diary:photo-delete", args=[own.pk]) in response.text
+
+
+def test_detail_falls_back_to_linked_photos_without_edit_links(
+    client, user, garden_records, image_upload
+):
+    variety = create_variety(
+        actor=user,
+        crop=garden_records.crop,
+        name="Synthetic fallback",
+        uploads=[image_upload()],
+    ).record
+    planting = create_planting(
+        actor=user,
+        crop=garden_records.crop,
+        start_year=2026,
+        variety=variety,
+        uploads=[image_upload()],
+    ).record
+    entry = make_entry(user, links=[("planting", planting.pk)])
+    planting_photo = planting.photos.get()
+    variety_photo = variety.photos.get()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    assert planting_photo.thumbnail_url in response.text
+    assert variety_photo.thumbnail_url in response.text
+    assert response.text.count('alt="Photo from a linked record"') == 2
+    for photo in (planting_photo, variety_photo):
+        assert reverse("diary:photo-edit", args=[photo.pk]) not in response.text
+        assert reverse("diary:photo-delete", args=[photo.pk]) not in response.text
+
+
+def test_detail_merges_and_deduplicates_fallback_photos(client, user, garden_records, image_upload):
+    shared = create_variety(
+        actor=user, crop=garden_records.crop, name="Synthetic shared", uploads=[image_upload()]
+    ).record
+    other = create_variety(
+        actor=user, crop=garden_records.crop, name="Synthetic other", uploads=[image_upload()]
+    ).record
+    first = create_planting(
+        actor=user,
+        crop=garden_records.crop,
+        start_year=2026,
+        variety=shared,
+        uploads=[image_upload()],
+    ).record
+    second = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, variety=shared
+    ).record
+    entry = make_entry(
+        user,
+        links=[
+            ("planting", first.pk),
+            ("planting", second.pk),
+            ("variety", shared.pk),
+            ("variety", other.pk),
+        ],
+    )
+    first_photo = first.photos.get()
+    shared_photo = shared.photos.get()
+    other_photo = other.photos.get()
+    client.force_login(user)
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    for photo in (first_photo, shared_photo, other_photo):
+        assert photo.thumbnail_url in response.text
+    # The shared variety photo arrives via both plantings and the direct link, shown once.
+    assert response.text.count(f'src="{shared_photo.thumbnail_url}"') == 1
+
+
+def test_detail_without_own_or_linked_photos_renders_no_photo_grid(client, user, garden_records):
+    entry = make_entry(user, links=[("planting", garden_records.planting.pk)])
+    client.force_login(user)
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    assert 'class="photo-grid entry-photos"' not in response.text
+
+
+def test_list_cards_prefer_own_photos_over_linked_fallback(
+    client, user, garden_records, image_upload
+):
+    planting = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, uploads=[image_upload()]
+    ).record
+    entry = make_entry(user, uploads=[image_upload()], links=[("planting", planting.pk)])
+    own = entry.photos.get()
+    linked = planting.photos.get()
+    client.force_login(user)
+    response = client.get(reverse("diary:list"))
+    assert response.status_code == 200
+    assert own.display_url in response.text
+    assert linked.display_url not in response.text
+
+
+def test_list_cards_show_merged_deduplicated_fallback_photos(
+    client, user, garden_records, image_upload
+):
+    shared = create_variety(
+        actor=user, crop=garden_records.crop, name="Synthetic shared", uploads=[image_upload()]
+    ).record
+    first = create_planting(
+        actor=user,
+        crop=garden_records.crop,
+        start_year=2026,
+        variety=shared,
+        uploads=[image_upload()],
+    ).record
+    second = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, variety=shared
+    ).record
+    make_entry(
+        user,
+        links=[("planting", first.pk), ("planting", second.pk), ("variety", shared.pk)],
+    )
+    first_photo = first.photos.get()
+    shared_photo = shared.photos.get()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(reverse("diary:list"))
+    assert response.status_code == 200
+    assert first_photo.display_url in response.text
+    assert response.text.count('alt="Photo from a linked record"') == 2
+    # The shared variety photo arrives via both plantings and the direct link, shown once.
+    assert response.text.count(f'src="{shared_photo.display_url}"') == 1
+    assert reverse("diary:photo-edit", args=[shared_photo.pk]) not in response.text
+    assert reverse("diary:photo-delete", args=[shared_photo.pk]) not in response.text
+
+
+def test_list_card_without_own_or_linked_photos_renders_no_photo_grid(client, user, garden_records):
+    make_entry(user, links=[("planting", garden_records.planting.pk)])
+    client.force_login(user)
+    response = client.get(reverse("diary:list"))
+    assert response.status_code == 200
+    assert 'class="photo-grid diary-photos"' not in response.text
 
 
 def test_photo_edit_and_delete_http_paths(client, user, image_upload):

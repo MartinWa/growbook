@@ -39,7 +39,10 @@ ENTRY_RELATIONS = (
     "links__area",
     "links__crop",
     "links__variety__crop",
+    "links__variety__photos",
     "links__planting__crop",
+    "links__planting__photos",
+    "links__planting__variety__photos",
     "events__event",
     "events__planting__crop",
 )
@@ -60,6 +63,28 @@ def _filter_query(value):
     return data.urlencode()
 
 
+def _display_photos(entry):
+    """Own photos win; without any, merge linked plantings'/varieties' photos by pk."""
+    own = list(entry.photos.all())
+    if own:
+        return own, False
+    seen = set()
+    merged = []
+    for link in entry.links.all():
+        candidates = []
+        if link.planting_id is not None:
+            candidates.extend(link.planting.photos.all())
+            if link.planting.variety_id is not None:
+                candidates.extend(link.planting.variety.photos.all())
+        if link.variety_id is not None:
+            candidates.extend(link.variety.photos.all())
+        for photo in candidates:
+            if photo.pk not in seen:
+                seen.add(photo.pk)
+                merged.append(photo)
+    return merged, bool(merged)
+
+
 def _list_context(request, *, data=None):
     data = request.GET.copy() if data is None else data.copy()
     form = DiaryFilterForm(data, years=diary_years())
@@ -78,6 +103,7 @@ def _list_context(request, *, data=None):
     query.pop("page", None)
     for entry in page_obj.object_list:
         entry.can_edit = can_edit_entry(request.user, entry)
+        entry.display_photos, entry.photos_are_fallback = _display_photos(entry)
     active_filters = []
     for name, field in form.fields.items():
         value = data.get(name)
@@ -127,6 +153,7 @@ def entry_detail(request, pk):
     entry = get_object_or_404(
         DiaryEntry.objects.select_related("author").prefetch_related(*ENTRY_RELATIONS), pk=pk
     )
+    entry.display_photos, entry.photos_are_fallback = _display_photos(entry)
     return render(
         request,
         "diary/detail.html",
