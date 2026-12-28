@@ -1249,6 +1249,99 @@ def test_http_the_same_planting_in_two_blocks_is_rejected(client, user, event_pl
     assert not PlantingEvent.objects.exists()
 
 
+def test_http_an_event_block_and_a_cycle_block_on_the_same_planting_are_rejected(
+    client, user, event_plantings
+):
+    one, _two, _other = event_plantings
+    cycle = PlantingCycle.objects.get(pk=one.cycle_id)
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic mixed duplicate planting",
+            "planting_action": "event",
+            "action_plantings": [one.pk],
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "cycle",
+            "block1-action_planting": one.pk,
+            "block1-cycle-status": "ongoing",
+            "block1-cycle-started_on": "2026-01-02",
+            "block1-cycle-expected_updated_at": cycle.updated_at.isoformat(),
+        },
+    )
+    assert response.status_code == 422
+    form = response.context["capture_form"]
+    # The duplicate is named on the offending block, not as a form-wide message.
+    assert form.errors["block1-action_planting"]
+    assert not form.non_field_errors()
+    assert not DiaryEntry.objects.exists()
+    assert not DiarySubmission.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_http_a_legacy_event_block_and_an_event_block_on_the_same_planting_are_rejected(
+    client, user, event_plantings
+):
+    one, two, _other = event_plantings
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic legacy duplicate planting",
+            # A page loaded before one save could record several plantings submits this field.
+            "planting_action": "event",
+            "action_planting": one.pk,
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "event",
+            "block1-action_plantings": [one.pk, two.pk],
+            "block1-event-kind": "replanting",
+            "block1-event-actual_date": "2026-01-02",
+        },
+    )
+    assert response.status_code == 422
+    form = response.context["capture_form"]
+    assert form.errors["block1-action_plantings"]
+    assert not form.non_field_errors()
+    assert not DiaryEntry.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_http_a_cycle_conflict_is_routed_to_the_offending_block(client, user, members):
+    one, two = members
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic conflict routing",
+            "planting_action": "event",
+            "action_plantings": [one.pk],
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "cycle",
+            "block1-action_planting": two.pk,
+            "block1-cycle-status": "ongoing",
+            "block1-cycle-started_on": "2026-01-02",
+            # A stale version conflicts only when the block executes, after the form validated.
+            "block1-cycle-expected_updated_at": "2020-01-01T00:00:00+00:00",
+        },
+    )
+    assert response.status_code == 409
+    form = response.context["capture_form"]
+    assert form.errors["block1-action_planting"]
+    assert not form.non_field_errors()
+    assert not DiaryEntry.objects.exists()
+    assert not DiarySubmission.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
 def test_http_a_failing_second_block_rolls_back_the_first(client, user, members):
     one, two = members
     client.force_login(user)
@@ -1438,7 +1531,9 @@ def test_http_the_shared_byte_budget_spans_all_blocks(
 def test_the_shared_byte_budget_spans_action_blocks(user, planting_catalog, image_upload, settings):
     crop = planting_catalog[0]
     settings.PHOTO_MAX_TOTAL_BYTES = image_upload().size + 1
-    with pytest.raises(ValidationError, match="total upload limit"):
+    # Pin the language: the limit message is translated, and HTTP tests with a
+    # language cookie leak their activation into this thread.
+    with translation.override("en"), pytest.raises(ValidationError, match="total upload limit"):
         capture_actions(
             user,
             [NewPlantingAction(crop=crop.pk), NewPlantingAction(crop=crop.pk)],

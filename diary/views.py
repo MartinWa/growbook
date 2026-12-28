@@ -466,7 +466,7 @@ def capture(request):
                 form.add_error(None, exc)
                 status = 409
             except RegisterConflict as exc:
-                form.add_error(None, exc)
+                form.action_error(exc)
                 status = 409
             except ValidationError as exc:
                 form.action_error(exc)

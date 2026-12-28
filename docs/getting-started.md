@@ -37,9 +37,9 @@ to reload the page, and save unfinished forms first.
 
 ## Saving, errors and retries
 
-Every form is a single save: a diary observation with its photos, planting action and
-recorded events, or a register record with its photo. When something fails, the form stays
-open with what you entered.
+Every form is a single save: a diary observation with its photos, one or more planting
+actions and their recorded events, or a register record with its photo. When something
+fails, the form stays open with what you entered.
 
 - **A save either happened or it did not.** If a save seems to have failed or the
   connection dropped, retry the same content without changing it. Photos are not added

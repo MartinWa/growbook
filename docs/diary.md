@@ -103,6 +103,10 @@ save is retried. Editing or deleting the observation later never repeats the act
 Without JavaScript, choose an existing planting and use **Load planting details** before
 editing cycle fields.
 
+Two limits are deliberate: a block cloned with **Add another action** keeps a native photo
+picker without the preview enhancement, and a minimized block is expanded again after a
+reload — minimizing declutters the current page and is not saved state.
+
 ## Recorded events
 
 An observation keeps the planting events it recorded. They appear on the observation page

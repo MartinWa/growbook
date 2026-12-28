@@ -659,6 +659,11 @@ class CaptureForm(TaggedForm):
                     self.add_error(None, _("Check the planting action fields."))
                 else:
                     self.add_error(field if field in self.fields else None, errors)
+        elif hasattr(error, "action_index") and action in ("event", "cycle"):
+            # A failure raised while executing the block concerns the planting it chose,
+            # so name that block's choice field instead of the form-wide summary.
+            field = block.prefix + ("action_plantings" if action == "event" else "action_planting")
+            self.add_error(field, error)
         else:
             form_error(self, error)
 

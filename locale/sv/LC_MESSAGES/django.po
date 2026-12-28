@@ -266,7 +266,7 @@ msgid "A planting can only be used in one action block."
 msgstr "En odling kan bara användas i ett åtgärdsblock."
 
 msgid "At most %(count)s planting actions fit in one save."
-msgstr "Du kan lägga till högst %(count)s åtgärder i en sparning."
+msgstr "Du kan lägga till högst %(count)s åtgärder i samma sparande."
 
 msgid "Add another action"
 msgstr "Lägg till ytterligare åtgärd"

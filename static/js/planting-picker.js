@@ -21,11 +21,15 @@
 
     function rowOf(input) {
       // Climb from the input's label to the outermost wrapper that still holds only this
-      // one choice, so the whole row hides whatever markup the widget renders.
+      // one choice, so the whole row hides whatever markup the widget renders. The climb
+      // stops at the picker root, the panel and any wrapper holding picker chrome such as
+      // the no-results message, so a row never becomes the panel itself.
       let row = input.closest("label") || input;
       while (
         row.parentElement &&
         !row.parentElement.hasAttribute("data-planting-picker") &&
+        !row.parentElement.hasAttribute("data-planting-panel") &&
+        !row.parentElement.querySelector("[data-planting-no-results]") &&
         row.parentElement.querySelectorAll("input[type=checkbox]").length === 1
       ) {
         row = row.parentElement;
@@ -132,15 +136,22 @@
       if (event.relatedTarget && event.relatedTarget !== trigger && !picker.contains(event.relatedTarget)) close();
     });
     form.addEventListener("click", event => {
-      // An error summary link can name a checkbox inside the collapsed panel: open it first.
+      // An error summary link can name the checkbox list inside the collapsed panel: open it first.
       const link = event.target.closest(".error-summary a");
       const href = link?.getAttribute("href");
       if (!href?.startsWith("#")) return;
       const target = panel.querySelector(href);
       if (!target) return;
       event.preventDefault();
+      // A stale filter would leave the named choice hidden and unfocusable, so clear it first.
+      search.value = "";
+      filter();
       if (!isOpen()) show(true);
-      target.focus();
+      // The link names the list wrapper, which cannot take focus itself; focus its first choice.
+      const choice = target.matches("input[type=checkbox]")
+        ? target
+        : target.querySelector("input[type=checkbox]");
+      if (choice) choice.focus();
     });
     form.addEventListener("form:busy", () => close());
     picker.querySelector("[data-planting-done]").addEventListener("click", () => close(true));

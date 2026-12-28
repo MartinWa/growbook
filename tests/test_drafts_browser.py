@@ -1671,6 +1671,51 @@ def test_capture_action_blocks_survive_reload_and_save_together(page, live_serve
     ]
 
 
+def test_a_large_multi_block_snapshot_over_256_keys_is_kept_and_restored(page, live_server, user):
+    def seed():
+        crop, variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, variety=variety, start_year=2026).record
+        second = create_planting(actor=user, crop=crop, start_year=2025).record
+        return first, second
+
+    first, second = database(seed)
+    page.reload()
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("event")
+    page.locator(f'[name="action_plantings"][value="{first.pk}"]').check()
+    page.locator('[name="event-kind"]').select_option("replanting")
+    page.locator('[name="event-note"]').fill(WRITING)
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("event")
+    page.locator(f'[name="block1-action_plantings"][value="{second.pk}"]').check()
+    page.locator('[name="block1-event-kind"]').select_option("sowing")
+    page.locator('[name="block1-event-note"]').fill(WRITING + "\nSecond block")
+    key, snapshot = next(iter(drafts(page).items()))
+    # Cycle details loaded for many members can push a multi-block snapshot past 256 keys;
+    # pad with valid member-evaluation names to pin that such a snapshot is kept whole.
+    index = 1
+    while len(snapshot["fields"]) <= 256:
+        snapshot["fields"][f"cycle-evaluation_{index}"] = ["Synthetic padded evaluation"]
+        index += 1
+    assert len(snapshot["fields"]) > 256
+    page.add_init_script(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(json.dumps(snapshot))})"
+    )
+    page.reload()
+    ready(page)
+    # The oversized snapshot validates, so it is restored rather than deleted as invalid.
+    expect(page.locator("#id_body")).to_have_value(WRITING)
+    expect(page.locator('[name="block1-event-note"]')).to_have_value(WRITING + "\nSecond block")
+    expect(page.locator('[name="block1-planting_action"]')).to_have_value("event")
+    expect(page.locator(f'[name="block1-action_plantings"][value="{second.pk}"]')).to_be_checked()
+    expect(page.locator("[data-draft-status]")).to_contain_text("was restored")
+    stored = drafts(page).get(key)
+    assert stored is not None
+    assert len(stored["fields"]) > 256
+
+
 def test_legacy_single_action_draft_restores_into_the_first_block_only(page, live_server, user):
     crop, variety = database(lambda: planting_choices(user))
     page.reload()

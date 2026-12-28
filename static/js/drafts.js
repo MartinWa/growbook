@@ -163,7 +163,9 @@
             !object(draft.fields) || !object(draft.tokens) || !object(draft.uploads) || typeof draft.attempted !== "boolean" || typeof draft.unsaved !== "boolean") throw new Error("format");
         if (kind === "planting" && !same(draft.fields.batch_planting, [batch])) throw new Error("batch");
         for (const [map, allow] of [[draft.fields, allowField], [draft.tokens, allowToken]]) {
-          if (Object.keys(map).length > 256) throw new Error("fields");
+          // Several action blocks with loaded cycle details legitimately exceed 256 keys;
+          // the 1 MiB snapshot limit still bounds the total size.
+          if (Object.keys(map).length > 1024) throw new Error("fields");
           for (const [name, entries] of Object.entries(map)) {
             if (!allow(name) || !Array.isArray(entries) || entries.length > 512 || entries.some(value => typeof value !== "string")) throw new Error("field");
           }
