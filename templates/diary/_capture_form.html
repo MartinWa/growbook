@@ -1,6 +1,7 @@
 {% load i18n %}
 <form id="capture-form" method="post" action="{% url 'diary:capture' %}" enctype="multipart/form-data" hx-post="{% url 'diary:capture' %}" hx-encoding="multipart/form-data" hx-target="#capture-errors" hx-swap="innerHTML" hx-sync="this:drop"
       data-draft-kind="capture" data-draft-bound="{{ form.is_bound|yesno:'true,false' }}"
+      data-max-action-blocks="{{ diary_max_action_blocks }}"
       data-uploading="{% translate 'Uploading photos…' %}"
       data-processing="{% translate 'Processing photos and saving…' %}"
       data-network-error="{% translate 'The connection failed. Keep this form open and retry; your save key prevents duplicates.' %}"
@@ -47,7 +48,9 @@
   <div class="capture-tools" data-capture-tools>
     {% include 'components/photo_chooser.html' with chooser_id='capture-photo-chooser' %}
   </div>
-  {% include 'diary/_planting_action.html' %}
+  <div data-action-blocks>{% for block in form.action_blocks %}{% include 'diary/_planting_action.html' with block=block %}{% endfor %}</div>
+  <button type="button" class="btn btn-outline" data-action-add hidden>{% translate 'Add another action' %}</button>
+  <noscript><p class="field-help">{% translate 'Adding several planting actions in one save needs JavaScript. Without JavaScript, this form records one planting action.' %}</p></noscript>
   <p id="capture-status" role="status" aria-live="polite"></p>
   <progress id="capture-progress" max="100" value="0" hidden aria-label="{% translate 'Upload progress' %}"></progress>
   <div class="form-actions capture-actions">

@@ -694,3 +694,18 @@ def test_event_action_copies_the_shared_note_into_every_recorded_event(
     assert set(entry.links.values_list("planting_id", flat=True)) == {
         planting.pk for planting in event_plantings
     }
+
+
+def test_the_unbound_capture_form_builds_exactly_one_action_block(client, user):
+    client.force_login(user)
+    response = client.get(reverse("diary:list"))
+    assert response.status_code == 200
+    form = response.context["capture_form"]
+    assert [block.index for block in form.action_blocks] == [0]
+    block = form.action_blocks[0]
+    assert block.prefix == ""
+    assert [field.html_name for field in block.choice_fields] == [
+        "planting_action",
+        "action_planting",
+        "action_plantings",
+    ]

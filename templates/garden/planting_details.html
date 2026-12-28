@@ -40,7 +40,7 @@
     <h3 id="planting-information-{{ record.pk }}">{% translate 'Planting details' %}</h3>
     <dl class="record-fields">
       {% if cycle_panel and detail_heading != record.display_label %}<dt>{% translate 'Planting label' %}</dt><dd>{{ record.display_label }}</dd>{% endif %}
-      <dt>{% translate 'Crop' %}</dt><dd><a href="{% url 'garden:crop-history' record.crop_id %}{% if year %}?year={{ year }}{% endif %}">{{ record.crop.name }}</a>{% if record.crop.is_archived %} ({% translate 'Archived' %}){% endif %}</dd>
+      <dt>{% translate 'Crop' %}</dt><dd><a href="{{ record.crop.get_absolute_url }}">{{ record.crop.name }}</a>{% if record.crop.is_archived %} ({% translate 'Archived' %}){% endif %}</dd>
       <dt>{% translate 'Variety' %}</dt><dd>{% if record.variety %}<a href="{% url 'garden:variety-history' record.variety_id %}{% if year %}?year={{ year }}{% endif %}">{{ record.variety.name }}</a>{% if record.variety.is_archived %} ({% translate 'Archived' %}){% endif %}{% else %}{% translate 'Unknown variety' %}{% endif %}</dd>
       <dt>{% translate 'Lifespan' %}</dt><dd>{{ record.get_lifespan_display }}</dd>
       <dt>{% translate 'Quantity' %}</dt><dd>{{ record.quantity|default_if_none:'—' }}</dd>

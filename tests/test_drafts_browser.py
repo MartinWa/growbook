@@ -86,7 +86,10 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     page, live_server, user, editing, attempted
 ):
     def seed():
-        area = create_area(actor=user, name="Synthetic task area").record
+        crop = create_crop(actor=user, name="Synthetic task crop").record
+        planting = create_planting(
+            actor=user, crop=crop, start_year=2026, label="Synthetic task planting"
+        ).record
         task = (
             planner_services.create_task(
                 actor=user,
@@ -97,10 +100,11 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
             if editing
             else None
         )
-        return area, task
+        return planting, task
 
-    area, task = database(seed)
+    planting, task = database(seed)
     path = f"/calendar/tasks/{task.pk}/edit/" if editing else "/calendar/2026/5/tasks/new/"
+    box = f'input[name="plantings"][value="planting-{planting.pk}"]'
     page.goto(live_server.url + path)
     ready(page)
     page.on("dialog", lambda dialog: dialog.accept())
@@ -108,7 +112,11 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     page.locator("#id_planned_date").fill(planned_date)
     page.locator("#id_title").fill("Synthetic recovered task")
     page.locator("#id_note").fill(WRITING)
-    page.locator("#id_link").select_option(f"area-{area.pk}")
+    # The planting list sits behind its button until the panel is opened.
+    page.locator("[data-planting-trigger]").click()
+    page.locator(box).check()
+    page.locator("[data-planting-done]").click()
+    page.locator("#id_event_kind").select_option("sowing")
     key = token(page)
     version = page.locator('[name="expected_updated_at"]').input_value()
     if attempted:
@@ -124,28 +132,71 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     expect(page.locator("#id_title")).to_have_value("Synthetic recovered task")
     expect(page.locator("#id_note")).to_have_value(WRITING)
     expect(page.locator("#id_planned_date")).to_have_value(planned_date)
-    expect(page.locator("#id_link")).to_have_value(f"area-{area.pk}")
+    expect(page.locator(box)).to_be_checked()
+    # The restored selection shows as a chip outside the collapsed panel.
+    expect(page.locator("[data-planting-chips] li")).to_have_count(1)
+    expect(page.locator("#id_event_kind")).to_have_value("sowing")
     assert token(page) == key
     assert page.locator('[name="expected_updated_at"]').input_value() == version
     page.reload()
     ready(page)
     expect(page.locator("#id_note")).to_have_value(WRITING)
-    expect(page.locator("#id_link")).to_have_value(f"area-{area.pk}")
+    expect(page.locator(box)).to_be_checked()
+    expect(page.locator("[data-planting-chips] li")).to_have_count(1)
     assert token(page) == key
     page.locator("#id_planned_date").fill("2026-05-14")
     page.locator('#task-form button[type="submit"]').click()
-    expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+    if editing:
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+    else:
+        # A new task lands on the plain month view, without the item highlight.
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
     assert drafts(page) == {}
     saved = database(lambda: PlannedTask.objects.get())
-    assert page.url == live_server.url + f"/calendar/2026/5/?item=task-{saved.pk}"
     if editing:
+        assert page.url == live_server.url + f"/calendar/2026/5/?item=task-{saved.pk}"
         assert saved.pk == task.pk
+    else:
+        assert page.url == live_server.url + "/calendar/2026/5/"
     assert saved.note.replace("\r\n", "\n") == WRITING
-    assert database(lambda: saved.links.get().area_id) == area.pk
+    link = database(lambda: saved.links.get())
+    assert (link.planting_id, link.event_kind) == (planting.pk, "sowing")
     page.goto(live_server.url + path)
     ready(page)
     expect(page.locator("[data-draft-notice]")).to_be_hidden()
     expect(page.locator("#id_title")).to_have_value("Synthetic recovered task" if editing else "")
+
+
+def test_a_legacy_task_draft_with_the_old_link_field_keeps_the_writing(page, live_server):
+    page.goto(live_server.url + "/calendar/2026/5/tasks/new/")
+    ready(page)
+    page.locator("#id_title").fill("Synthetic legacy task")
+    page.locator("#id_note").fill(WRITING)
+    key, snapshot = next(iter(drafts(page).items()))
+    # A snapshot written before the planting picker still names the old "link" field.
+    snapshot["fields"]["link"] = ["area-7", "planting-3"]
+    # Clear the form so pagehide's final flush cannot replace the legacy fixture.
+    page.locator("#id_title").fill("")
+    page.locator("#id_note").fill("")
+    page.evaluate(
+        "prefix => Object.keys(sessionStorage)"
+        ".filter(key => key.startsWith(prefix))"
+        ".forEach(key => sessionStorage.removeItem(key))",
+        PREFIX,
+    )
+    page.add_init_script(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(json.dumps(snapshot))})"
+    )
+    page.reload()
+    ready(page)
+    expect(page.locator("#id_title")).to_have_value("Synthetic legacy task")
+    expect(page.locator("#id_note")).to_have_value(WRITING)
+    expect(page.locator("[data-draft-status]")).to_contain_text("was restored")
+    # The old link values have no control on the current form: skipped, not applied.
+    expect(page.locator('[name="link"]')).to_have_count(0)
+    expect(page.locator('input[name="plantings"]:checked')).to_have_count(0)
+    # The snapshot validated, so the draft is kept rather than deleted as invalid.
+    assert drafts(page)[key]["fields"]["link"] == ["area-7", "planting-3"]
 
 
 def test_immediate_paste_reload_unicode_key_recovery_and_keyboard_discard(page):
@@ -527,7 +578,7 @@ def test_storage_failures_keep_editing_and_submission_usable(page, blocked):
     expect(page.locator("#quick-receipt")).to_contain_text("Observation saved")
 
 
-@pytest.mark.parametrize("corrupt", ["json", "version", "credentials", "scalar", "count"])
+@pytest.mark.parametrize("corrupt", ["json", "version", "credentials", "scalar", "count", "block"])
 def test_untrusted_malformed_snapshots_are_rejected_whole(page, corrupt):
     page.locator("#id_body").fill(WRITING)
     key, snapshot = next(iter(drafts(page).items()))
@@ -539,6 +590,8 @@ def test_untrusted_malformed_snapshots_are_rejected_whole(page, corrupt):
         snapshot["fields"]["body"] = [WRITING, "Do not silently drop this"]
     elif corrupt == "count":
         snapshot["uploads"]["library"] = -1
+    elif corrupt == "block":
+        snapshot["fields"]["block1-planting_action"] = ["new", "event"]
     # Avoid pagehide's legitimate final flush replacing the intentionally corrupt fixture.
     page.locator("#id_body").fill("")
     page.evaluate(
@@ -1579,3 +1632,166 @@ def test_entry_edit_restores_an_unchecked_calendar_choice(page, live_server, use
     page.reload()
     expect(page.locator("#id_show_in_calendar")).not_to_be_checked()
     expect(page.locator("[data-draft-status]")).to_contain_text("was restored")
+
+
+def test_capture_action_blocks_survive_reload_and_save_together(page, live_server, user):
+    def seed():
+        crop, variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, variety=variety, start_year=2026).record
+        second = create_planting(actor=user, crop=crop, start_year=2025).record
+        return first, second
+
+    first, second = database(seed)
+    page.reload()
+    ready(page)
+    page.locator("#id_body").fill("Synthetic two-action writing")
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("event")
+    page.locator(f'[name="action_plantings"][value="{first.pk}"]').check()
+    page.locator('[name="event-kind"]').select_option("replanting")
+    page.locator('[name="event-note"]').fill(WRITING)
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("event")
+    page.locator(f'[name="block1-action_plantings"][value="{second.pk}"]').check()
+    page.locator('[name="block1-event-kind"]').select_option("sowing")
+    page.locator('[name="block1-event-note"]').fill(WRITING + "\nSecond block")
+    page.locator("[data-action-block='1'] [data-action-minimize]").click()
+    key = token(page)
+    page.reload()
+    ready(page)
+    # The block structure is recreated from the draft; the minimized state is not carried.
+    expect(page.locator('[name="event-note"]')).to_have_value(WRITING)
+    expect(page.locator('[name="block1-event-note"]')).to_have_value(WRITING + "\nSecond block")
+    expect(page.locator('[name="block1-planting_action"]')).to_have_value("event")
+    expect(page.locator(f'[name="block1-action_plantings"][value="{second.pk}"]')).to_be_checked()
+    expect(page.locator("[data-action-block='1'] [data-planting-action]")).to_be_visible()
+    expect(page.locator("[data-action-block='1'] [data-action-minimized]")).to_be_hidden()
+    assert token(page) == key
+    page.locator("#save-entry").click()
+    expect(page.locator("#quick-receipt")).to_contain_text("Observation saved")
+    assert drafts(page) == {}
+    assert database(lambda: DiaryEntry.objects.count()) == 1
+    assert sorted(database(lambda: list(PlantingEvent.objects.values_list("kind", flat=True)))) == [
+        "replanting",
+        "sowing",
+    ]
+
+
+def test_a_large_multi_block_snapshot_over_256_keys_is_kept_and_restored(page, live_server, user):
+    def seed():
+        crop, variety = planting_choices(user)
+        first = create_planting(actor=user, crop=crop, variety=variety, start_year=2026).record
+        second = create_planting(actor=user, crop=crop, start_year=2025).record
+        return first, second
+
+    first, second = database(seed)
+    page.reload()
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("event")
+    page.locator(f'[name="action_plantings"][value="{first.pk}"]').check()
+    page.locator('[name="event-kind"]').select_option("replanting")
+    page.locator('[name="event-note"]').fill(WRITING)
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("event")
+    page.locator(f'[name="block1-action_plantings"][value="{second.pk}"]').check()
+    page.locator('[name="block1-event-kind"]').select_option("sowing")
+    page.locator('[name="block1-event-note"]').fill(WRITING + "\nSecond block")
+    key, snapshot = next(iter(drafts(page).items()))
+    # Cycle details loaded for many members can push a multi-block snapshot past 256 keys;
+    # pad with valid member-evaluation names to pin that such a snapshot is kept whole.
+    index = 1
+    while len(snapshot["fields"]) <= 256:
+        snapshot["fields"][f"cycle-evaluation_{index}"] = ["Synthetic padded evaluation"]
+        index += 1
+    assert len(snapshot["fields"]) > 256
+    page.add_init_script(
+        f"sessionStorage.setItem({json.dumps(key)}, {json.dumps(json.dumps(snapshot))})"
+    )
+    page.reload()
+    ready(page)
+    # The oversized snapshot validates, so it is restored rather than deleted as invalid.
+    expect(page.locator("#id_body")).to_have_value(WRITING)
+    expect(page.locator('[name="block1-event-note"]')).to_have_value(WRITING + "\nSecond block")
+    expect(page.locator('[name="block1-planting_action"]')).to_have_value("event")
+    expect(page.locator(f'[name="block1-action_plantings"][value="{second.pk}"]')).to_be_checked()
+    expect(page.locator("[data-draft-status]")).to_contain_text("was restored")
+    stored = drafts(page).get(key)
+    assert stored is not None
+    assert len(stored["fields"]) > 256
+
+
+def test_legacy_single_action_draft_restores_into_the_first_block_only(page, live_server, user):
+    crop, variety = database(lambda: planting_choices(user))
+    page.reload()
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("new")
+    page.locator('[name="planting-crop"]').select_option(str(crop.pk))
+    page.locator('[name="planting-variety"]').select_option(str(variety.pk))
+    page.locator('[name="planting-notes"]').fill(WRITING)
+    key = token(page)
+    page.reload()
+    ready(page)
+    expect(page.locator('[name="planting-notes"]')).to_have_value(WRITING)
+    expect(page.locator('[name="planting_action"]')).to_have_value("new")
+    expect(page.locator('[name="planting-variety"]')).to_have_value(str(variety.pk))
+    assert token(page) == key
+    expect(page.locator("[data-planting-action]")).to_have_count(1)
+    expect(page.locator('[name="block1-planting_action"]')).to_have_count(0)
+
+
+def test_removed_action_block_leaves_no_draft_trace(page, live_server, user):
+    crop, variety = database(lambda: planting_choices(user))
+    page.reload()
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("new")
+    page.locator('[name="planting-crop"]').select_option(str(crop.pk))
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("new")
+    page.locator('[name="block1-planting-crop"]').select_option(str(crop.pk))
+    page.locator('[name="block1-planting-notes"]').fill(WRITING)
+    page.locator("[data-action-block='1'] [data-action-tools] [data-action-remove]").click()
+    expect(page.locator("[data-action-block='1']")).to_have_count(0)
+    snapshot = next(iter(drafts(page).values()))
+    assert not any(name.startswith("block1-") for name in snapshot["fields"])
+    page.reload()
+    ready(page)
+    expect(page.locator('[name="planting-crop"]')).to_have_value(str(crop.pk))
+    expect(page.locator("[data-planting-action]")).to_have_count(1)
+    expect(page.locator('[name="block1-planting_action"]')).to_have_count(0)
+
+
+def test_block_planting_photos_are_counted_per_block(page, live_server, user, image_upload):
+    crop, variety = database(lambda: planting_choices(user))
+    first = {"name": "first.jpg", "mimeType": "image/jpeg", "buffer": image_upload().read()}
+    second = {"name": "second.jpg", "mimeType": "image/jpeg", "buffer": image_upload().read()}
+    page.reload()
+    ready(page)
+    page.locator("#id_body").fill(WRITING)
+    page.locator("[data-planting-action] > summary").click()
+    page.locator('[name="planting_action"]').select_option("new")
+    page.locator('[name="planting-crop"]').select_option(str(crop.pk))
+    page.locator('[name="planting-photos"]:not([capture])').set_input_files(first)
+    page.locator("[data-action-add]").click()
+    page.locator('[name="block1-planting_action"]').select_option("new")
+    page.locator('[name="block1-planting-crop"]').select_option(str(crop.pk))
+    page.locator('[name="block1-planting-photos"]:not([capture])').set_input_files(second)
+    snapshot = next(iter(drafts(page).values()))
+    assert snapshot["uploads"]["planting-photos"] == 1
+    assert snapshot["uploads"]["block1-planting-photos"] == 1
+    page.reload()
+    ready(page)
+    expect(page.locator("[data-draft-photos]")).to_be_visible()
+    expect(page.locator('[name="block1-planting-crop"]')).to_have_value(str(crop.pk))
+    page.locator('[name="planting-photos"]:not([capture])').set_input_files(first)
+    page.locator('[name="block1-planting-photos"]:not([capture])').set_input_files(second)
+    expect(page.locator("[data-draft-photos]")).to_be_hidden()
+    page.locator("#save-entry").click()
+    expect(page.locator("#quick-receipt")).to_contain_text("Observation saved")
+    assert database(lambda: Planting.objects.count()) == 2
+    assert drafts(page) == {}

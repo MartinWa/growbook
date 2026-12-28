@@ -80,6 +80,8 @@ def link_label(link):
         event = link.event
         day = event.actual_date or event.planned_date
         return f"{event.get_kind_display()} · {date_format(day, 'DATE_FORMAT')}"
+    if link.planting_id is not None and link.event_kind:
+        return f"{link.get_event_kind_display()} · {link.planting}"
     return str(link.target)
 
 
@@ -221,8 +223,9 @@ class CalendarItem:
     def context_parts(self):
         """Where the record sits, kept apart: an area's own name may contain " · "."""
         if self.task is not None:
-            link = next(iter(self.task.links.all()), None)
-            return (link_label(link),) if link is not None else ()
+            # A task names each of its links, so every linked planting and its event
+            # type stay visible where only one line of context fits.
+            return tuple(link_label(link) for link in self.task.links.all())
         if self.event is None:
             return ()
         planting = self.event.planting

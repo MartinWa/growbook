@@ -7,6 +7,7 @@
   const states = new Set();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const member = /^(?:cycle-)?(?:evaluation|member_version)_[1-9]\d{0,18}$/;
+  const blockPrefix = /^block[1-9]\d*-/;
   const planting = "crop start_year variety area lifespan end_year label generated_label quantity notes evaluation status started_on completed_on category_ids".split(" ");
   const event = "kind planned_date actual_date area note".split(" ");
   const cycle = "status started_on completed_on category_ids status_control".split(" ");
@@ -14,10 +15,12 @@
   const row = /^event-row-\d+-(?:event|planting|kind|planned_date|actual_date|note|remove)$/;
   const rowIndex = /^event-row-(\d+)-/;
   const rowToken = /^event-row-(\d+)-expected_updated_at$/;
+  // The action fields one capture block owns; block n >= 1 repeats them as block<n>-<name>.
+  const actionNames = ["planting_action", "action_planting", "action_plantings",
+    ...planting.map(name => `planting-${name}`), ...event.map(name => `event-${name}`),
+    ...event.map(name => `first_event-${name}`), ...cycle.map(name => `cycle-${name}`)];
   const fields = {
-    capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", "planting_action", "action_planting", "action_plantings", ...tags,
-      ...planting.map(name => `planting-${name}`), ...event.map(name => `event-${name}`), ...event.map(name => `first_event-${name}`),
-      ...cycle.map(name => `cycle-${name}`)],
+    capture: ["date", "title", "body", "show_in_calendar", "date_overrides", "default_date", ...actionNames, ...tags],
     entry: ["date", "title", "body", "show_in_calendar", "remove_photos", ...tags],
     crop: ["name", "notes", "category"],
     variety: ["crop", "name", "description", "source", "experiences"],
@@ -26,7 +29,9 @@
     event,
     cycle,
     "cycle-transition": ["date"],
-    task: ["planned_date", "title", "note", "link"],
+    // "link" stays so a snapshot written before the planting picker still validates; its
+    // values have no control on the current form, so restore skips them and keeps the rest.
+    task: ["planned_date", "title", "note", "link", "plantings", "event_kind"],
     expense: ["description", "purchased_on", "total_price", "category", "purchased_quantity", "unit", "crop", "variety", "useful_life_years"],
     allocation: ["growing_year", "amount", "share", "quantity_used", "scope", "cycle_ids", "method"],
     sale: ["description", "sold_on", "quantity", "unit_price", "total_price", "cycle", "variety"],
@@ -62,10 +67,19 @@
     return result;
   }
   function uploadCounts(form, kind) {
-    return Object.fromEntries((files[kind] || []).map(name =>
+    const names = new Set(files[kind] || []);
+    for (const input of form.elements) if (fileField(kind, input.name)) names.add(input.name);
+    return Object.fromEntries([...names].map(name =>
       [name, controls(form, name).reduce((count, input) => count + (input.files?.length || 0), 0)]));
   }
-  function versionName(name) { return name === "expected_updated_at" || name === "expected_expense_updated_at" || name === "cycle-expected_updated_at" || name === "planting_expected_updated_at" || /^(?:cycle-)?member_version_/.test(name); }
+  function baseName(kind, name) { return kind === "capture" ? name.replace(blockPrefix, "") : name; }
+  function fileField(kind, name) {
+    return (files[kind] || []).includes(name) || kind === "capture" && /^block[1-9]\d*-planting-photos$/.test(name);
+  }
+  function versionName(name) {
+    const base = name.replace(blockPrefix, "");
+    return base === "expected_updated_at" || base === "expected_expense_updated_at" || base === "cycle-expected_updated_at" || base === "planting_expected_updated_at" || /^(?:cycle-)?member_version_/.test(base);
+  }
 
   function setup(form) {
     const kind = form.dataset.draftKind;
@@ -73,9 +87,12 @@
     const batch = kind === "planting" ? form.elements.namedItem("batch_planting")?.value || "" : "";
     const identity = `${kind}:${new URL(form.action).pathname}${batch ? `:batch:${batch}` : ""}`;
     const key = `${prefix}${user}:${identity}`;
-    const allowField = name => fields[kind].includes(name) || (kind === "entry" && row.test(name)) || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("evaluation_"));
-    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && name === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" || kind === "entry" && rowToken.test(name) ||
-      ["capture", "cycle", "cycle-transition"].includes(kind) && member.test(name) && name.includes("member_version_");
+    const allowField = name => fields[kind].includes(name)
+      || (kind === "capture" && name !== baseName(kind, name) && actionNames.includes(baseName(kind, name)))
+      || (kind === "entry" && row.test(name))
+      || (["capture", "cycle", "cycle-transition"].includes(kind) && member.test(baseName(kind, name)) && baseName(kind, name).includes("evaluation_"));
+    const allowToken = name => name === "submission_key" || name === "expected_updated_at" || kind === "allocation" && name === "expected_expense_updated_at" || kind === "capture" && baseName(kind, name) === "cycle-expected_updated_at" || kind === "event" && name === "planting_expected_updated_at" || kind === "entry" && rowToken.test(name) ||
+      ["capture", "cycle", "cycle-transition"].includes(kind) && member.test(baseName(kind, name)) && baseName(kind, name).includes("member_version_");
     const notice = form.querySelector("[data-draft-notice]");
     const status = notice.querySelector("[data-draft-status]");
     const storageMessage = notice.querySelector("[data-draft-storage]");
@@ -146,23 +163,28 @@
             !object(draft.fields) || !object(draft.tokens) || !object(draft.uploads) || typeof draft.attempted !== "boolean" || typeof draft.unsaved !== "boolean") throw new Error("format");
         if (kind === "planting" && !same(draft.fields.batch_planting, [batch])) throw new Error("batch");
         for (const [map, allow] of [[draft.fields, allowField], [draft.tokens, allowToken]]) {
-          if (Object.keys(map).length > 256) throw new Error("fields");
+          // Several action blocks with loaded cycle details legitimately exceed 256 keys;
+          // the 1 MiB snapshot limit still bounds the total size.
+          if (Object.keys(map).length > 1024) throw new Error("fields");
           for (const [name, entries] of Object.entries(map)) {
             if (!allow(name) || !Array.isArray(entries) || entries.length > 512 || entries.some(value => typeof value !== "string")) throw new Error("field");
           }
         }
         if (draft.tokens.submission_key?.length !== 1 || !uuid.test(draft.tokens.submission_key[0])) throw new Error("key");
         for (const [name, count] of Object.entries(draft.uploads)) {
-          if (!(files[kind] || []).includes(name) || !Number.isSafeInteger(count) || count < 0 || count > 1000) throw new Error("uploads");
+          if (!fileField(kind, name) || !Number.isSafeInteger(count) || count < 0 || count > 1000) throw new Error("uploads");
         }
         // Scalar controls must never silently drop extra values from an untrusted snapshot.
         for (const [name, entries] of Object.entries({...draft.fields, ...draft.tokens})) {
           const inputs = controls(form, name);
-          const multi = tags.includes(name) || name === "action_plantings" || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
+          const base = baseName(kind, name);
+          const multi = tags.includes(base) || base === "action_plantings" || base === "plantings" || base.endsWith("category_ids") || base === "remove_photos" || base === "cycle_ids";
           // One checkbox or radio stores no value when cleared, so 0 and 1 are both valid.
           const choice = inputs.some(input => ["checkbox", "radio"].includes(input.type));
           // A row that no longer exists keeps no control to apply to; its value is unused.
           if (!multi && inputs.length && (choice ? entries.length > 1 : entries.length !== 1)) throw new Error("scalar");
+          // A block field has no live control until its block is recreated; the base name still pins its shape.
+          if (!multi && !inputs.length && base !== name && entries.length !== 1) throw new Error("scalar");
           if (allowToken(name) && (entries.length !== 1 || entries[0].length > 100)) throw new Error("token");
           if (inputs.length === 1 && ["date", "number"].includes(inputs[0].type)) {
             const probe = inputs[0].cloneNode();
@@ -174,8 +196,10 @@
     function missingPhotos() {
       const counts = uploadCounts(form, kind);
       if (kind === "capture") {
-        return (expectedUploads.camera || 0) + (expectedUploads.library || 0) > counts.camera + counts.library ||
-          (expectedUploads["planting-photos"] || 0) > counts["planting-photos"];
+        if ((expectedUploads.camera || 0) + (expectedUploads.library || 0) > counts.camera + counts.library) return true;
+        // Each block tracks its own planting photos; a removed block cannot owe photos.
+        return Object.keys(expectedUploads).some(name => name.endsWith("planting-photos")
+          && controls(form, name).length && (expectedUploads[name] || 0) > (counts[name] || 0));
       }
       return Object.entries(expectedUploads).some(([name, count]) => count > (counts[name] || 0));
     }
@@ -228,7 +252,7 @@
     function setField(name, entries) {
       if (restoring && editedDuringRestore.has(name)) return;
       const inputs = controls(form, name);
-      if (!inputs.length && attempted && member.test(name)) {
+      if (!inputs.length && attempted && member.test(baseName(kind, name))) {
         // Deleted members still belong to an uncertain submission's receipt payload.
         const input = document.createElement("input");
         input.type = "hidden";
@@ -238,7 +262,7 @@
         form.append(input);
         return;
       }
-      const recreated = name === "action_plantings";
+      const recreated = baseName(kind, name) === "action_plantings";
       const rowField = kind === "entry" && (row.test(name) || rowToken.test(name));
       if (!inputs.length && !(recreated || rowField || tags.includes(name) || name.endsWith("category_ids"))) return;
       if (!inputs.length && !(rowField || form.querySelector(`#id_${name}`))) return;
@@ -283,7 +307,11 @@
           inputs.push(check);
         }
         inputs.forEach(item => { if (item.type !== "hidden") item.checked = entries.includes(item.value); });
-      } else input.value = entries[0] || "";
+      } else {
+        input.value = entries[0] || "";
+        // A control that sanitizes its value (date, number) must not silently drop draft text.
+        if (input.value !== (entries[0] || "") && ["date", "number"].includes(input.type)) throw new Error("value");
+      }
     }
     function showCopy(draft) {
       const {previous, ...snapshot} = draft;
@@ -352,7 +380,7 @@
     }
     function restoreMembers(draft) {
       const original = {...draft.fields, ...draft.tokens};
-      for (const input of [...form.elements].filter(input => member.test(input.name))) {
+      for (const input of [...form.elements].filter(input => member.test(baseName(kind, input.name)))) {
         if (Object.hasOwn(original, input.name)) continue;
         // A member added later must not change an identical retry's fingerprint.
         input.dataset.draftMemberName = input.name;
@@ -364,9 +392,18 @@
         }
       }
     }
-    function resetMembers() {
-      form.querySelectorAll("[data-draft-retry-member]").forEach(input => input.remove());
+    function resetMembers(prefix) {
+      // A prefix scopes the reset to the block whose cycle details were reloaded, so other
+      // blocks keep members a repeated submission deliberately left out; without a prefix
+      // every member resets, as a full draft clear requires.
+      const owned = name => prefix === undefined
+        ? member.test(baseName(kind, name))
+        : name.startsWith(prefix) && member.test(name.slice(prefix.length));
+      form.querySelectorAll("[data-draft-retry-member]").forEach(input => {
+        if (owned(input.name)) input.remove();
+      });
       for (const input of form.querySelectorAll("[data-draft-member-name]")) {
+        if (!owned(input.dataset.draftMemberName)) continue;
         input.name = input.dataset.draftMemberName;
         delete input.dataset.draftMemberName;
         const field = input.closest("[data-field-name]");
@@ -527,7 +564,7 @@
     }, true);
     // HX-Redirect is processed before beforeSwap; only an explicit matching save receipt clears drafts.
     form.addEventListener("draft:saved", clear);
-    if (kind === "capture") document.addEventListener("capture:choices", resetMembers);
+    if (kind === "capture") document.addEventListener("capture:choices", event => resetMembers(event.detail?.prefix));
     form.addEventListener("htmx:beforeOnLoad", event => {
       if (event.detail.elt !== form) return;
       const xhr = event.detail.xhr;
