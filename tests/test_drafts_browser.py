@@ -146,12 +146,18 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     assert token(page) == key
     page.locator("#id_planned_date").fill("2026-05-14")
     page.locator('#task-form button[type="submit"]').click()
-    expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+    if editing:
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+    else:
+        # A new task lands on the plain month view, without the item highlight.
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
     assert drafts(page) == {}
     saved = database(lambda: PlannedTask.objects.get())
-    assert page.url == live_server.url + f"/calendar/2026/5/?item=task-{saved.pk}"
     if editing:
+        assert page.url == live_server.url + f"/calendar/2026/5/?item=task-{saved.pk}"
         assert saved.pk == task.pk
+    else:
+        assert page.url == live_server.url + "/calendar/2026/5/"
     assert saved.note.replace("\r\n", "\n") == WRITING
     link = database(lambda: saved.links.get())
     assert (link.planting_id, link.event_kind) == (planting.pk, "sowing")

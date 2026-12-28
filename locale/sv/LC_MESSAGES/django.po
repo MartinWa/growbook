@@ -175,6 +175,9 @@ msgstr "Ta en bild"
 msgid "Choose photos"
 msgstr "Välj bilder"
 
+msgid "Choose all"
+msgstr "Välj alla"
+
 msgid "Observation saved."
 msgstr "Observationen har sparats."
 

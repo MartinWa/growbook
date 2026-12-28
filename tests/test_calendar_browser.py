@@ -532,7 +532,8 @@ def test_the_planting_picker_filters_as_you_type_and_saves_several(
         expect(page.locator("[data-planting-chips] li")).to_have_count(2)
         page.locator("select[name=event_kind]").select_option("planting_out")
         page.get_by_role("button", name="Save task").click()
-        expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+        # A new task lands on the plain month, with no item opened.
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
     task = PlannedTask.objects.get(title="Synthetic picked task")
     assert set(task.links.values_list("planting_id", flat=True)) == {
         garden.planting.pk,
@@ -602,6 +603,56 @@ def test_the_planting_picker_keyboard_open_escape_and_focus_return(
         expect(page.locator("[data-planting-chips] li")).to_have_count(1)
         # Neither Enter submitted the form.
         expect(page).to_have_url(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+
+
+def test_the_planting_picker_choose_all_selects_only_the_visible_rows(
+    browser_endpoint, live_server, user, garden
+):
+    create_planting(
+        actor=user,
+        crop=garden.crop,
+        start_year=2026,
+        area=garden.other,
+        label="Synthetic far batch",
+    )
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("[data-planting-trigger]").click()
+        search = page.locator("[data-planting-search]")
+        expect(page.locator("input[name=plantings]")).to_have_count(3)
+        choose_all = page.get_by_role("button", name="Choose all", exact=True)
+        expect(choose_all).to_be_visible()
+        # A filter that matches nothing makes the click a no-op.
+        search.fill("no such planting")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(0)
+        choose_all.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(0)
+        expect(page.locator("[data-planting-chips] li")).to_have_count(0)
+        # Filtered to a subset, Choose all works by keyboard and checks only the shown
+        # rows; the hidden row stays unchecked.
+        search.fill("batch")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(2)
+        choose_all.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(2)
+        expect(page.locator("input[name=plantings]:visible:checked")).to_have_count(2)
+        # The row hidden by the filter stays unchecked (both visible rows are checked).
+        hidden = page.locator("input[name=plantings]:not(:checked)")
+        expect(hidden).to_have_count(1)
+        expect(hidden).to_be_hidden()
+        assert hidden.evaluate("box => box.checked") is False
+        # Chips and the match count follow the same sync path as individual selections.
+        expect(page.locator("[data-planting-chips] li")).to_have_count(2)
+        expect(page.locator("[data-planting-count]")).to_have_text("2 matches")
+        # With no filter every row is shown, and rows already checked stay checked.
+        search.fill("")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(3)
+        choose_all.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(3)
+        expect(page.locator("[data-planting-chips] li")).to_have_count(3)
 
 
 def test_planting_chips_are_removable_while_the_panel_is_collapsed(
@@ -676,7 +727,7 @@ def test_the_planting_picker_with_one_choice_keeps_the_panel_and_the_chip_text(
         page.locator("[data-planting-done]").click()
         page.locator("select[name=event_kind]").select_option("sowing")
         page.get_by_role("button", name="Save task").click()
-        expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
     task = PlannedTask.objects.get(title="Synthetic solo task")
     assert set(task.links.values_list("planting_id", flat=True)) == {planting.pk}
 
@@ -776,6 +827,7 @@ def test_the_planting_picker_keeps_the_plain_checkbox_list_without_javascript(
             # hidden and the plain checkbox list is visible and usable.
             expect(plain.locator("[data-planting-trigger]")).to_be_hidden()
             expect(plain.locator("[data-planting-search]")).to_be_hidden()
+            expect(plain.locator("[data-planting-choose-all]")).to_be_hidden()
             expect(plain.locator("[data-planting-panel]")).to_be_visible()
             box = plain.locator(f'input[name=plantings][value="planting-{garden.planting.pk}"]')
             expect(box).to_be_visible()
@@ -783,7 +835,7 @@ def test_the_planting_picker_keeps_the_plain_checkbox_list_without_javascript(
             box.check()
             plain.locator("select[name=event_kind]").select_option("sowing")
             plain.get_by_role("button", name="Save task").click()
-            expect(plain).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+            expect(plain).to_have_url(re.compile(r"/calendar/2026/5/$"))
         finally:
             plain_context.close()
     task = PlannedTask.objects.get(title="Synthetic plain task")
@@ -799,6 +851,11 @@ def test_a_task_can_be_added_and_ticked_off_from_the_month(browser_endpoint, liv
         page.locator("input[name=planned_date]").fill("2026-05-14")
         page.locator("input[name=title]").fill("Synthetic browser task")
         page.get_by_role("button", name="Save task").click()
+        # A new task lands on the plain month with no item opened; the panel is then
+        # opened from the task's own day cell, as any other item's would be.
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
+        link = page.locator('.calendar-day[data-date="2026-05-14"] a[href*="item=task-"]')
+        link.click()
         expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
         panel = page.locator("dialog[data-calendar-panel]")
         expect(panel).to_be_visible()

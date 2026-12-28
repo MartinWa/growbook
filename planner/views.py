@@ -426,12 +426,15 @@ def _task_write(request, form, context, *, record):
         else:
             saved = _("Task already saved.") if result.replayed else _("Task saved.")
             messages.success(request, saved)
+            # A new task returns to the plain month the form was opened from, with no
+            # item opened; an edit keeps the highlighted landing on the task itself.
+            target = context["cancel_url"] if record is None else _task_url(result.task)
             if request.headers.get("HX-Request") == "true":
                 response = HttpResponse(status=204)
-                response["HX-Redirect"] = _task_url(result.task)
+                response["HX-Redirect"] = target
                 response["X-Growbook-Saved-Key"] = str(values["submission_key"])
                 return response
-            return redirect(_task_url(result.task))
+            return redirect(target)
     if request.headers.get("HX-Request") == "true":
         return render(request, "planner/form_errors.html", {"form": form}, status=status)
     return render(request, "planner/task_form.html", context, status=status)

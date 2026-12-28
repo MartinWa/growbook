@@ -57,16 +57,18 @@ def test_new_and_edit_forms_need_a_signed_in_member(client, db):
     assert client.post(new_url, task_payload()).status_code == 302
 
 
-def test_a_new_task_is_created_and_opened_in_its_month(client, user):
+def test_a_new_task_is_created_and_lands_on_the_plain_month(client, user):
     client.force_login(user)
     url = reverse("planner:task-new", args=[2026, 5])
     response = client.post(url, task_payload())
-    task = PlannedTask.objects.get()
+    assert PlannedTask.objects.count() == 1
     assert response.status_code == 302
-    assert response["Location"] == f"/calendar/2026/5/?item=task-{task.pk}"
+    assert response["Location"] == "/calendar/2026/5/"
     page = client.get(response["Location"])
     assert page.status_code == 200
     assert b"Synthetic task" in page.content
+    # No item is opened: the save does not highlight the new task.
+    assert page.context["panel"] is None
 
 
 def test_a_retried_new_task_returns_the_same_task(client, user):
@@ -76,7 +78,7 @@ def test_a_retried_new_task_returns_the_same_task(client, user):
     first = client.post(url, payload)
     second = client.post(url, payload)
     assert first.status_code == second.status_code == 302
-    assert first["Location"] == second["Location"]
+    assert first["Location"] == second["Location"] == "/calendar/2026/5/"
     assert PlannedTask.objects.count() == 1
 
 
@@ -96,7 +98,12 @@ def test_htmx_task_saves_and_retries_confirm_the_key_before_redirecting(client, 
         response = client.post(url, payload, HTTP_HX_REQUEST="true")
         task = PlannedTask.objects.get()
         assert response.status_code == 204
-        assert response["HX-Redirect"] == f"/calendar/2026/5/?item=task-{task.pk}"
+        if editing:
+            # An edit keeps the highlighted landing on the task itself.
+            assert response["HX-Redirect"] == f"/calendar/2026/5/?item=task-{task.pk}"
+        else:
+            # A new task returns to the plain month, with no item opened.
+            assert response["HX-Redirect"] == "/calendar/2026/5/"
         assert response["X-Growbook-Saved-Key"] == payload["submission_key"]
     assert task.title == payload["title"]
 
@@ -544,6 +551,9 @@ def test_the_task_form_offers_only_plantings_on_open_cycles(client, user, garden
     # search behind it, and the panel is a plain in-flow div with no popover attribute,
     # so without JavaScript the plain checkbox list stands.
     assert re.search(r"<button[^>]*data-planting-trigger[^>]*hidden>", new)
+    # Choose all is an enhancement too: served hidden, shown by script beside Done.
+    assert re.search(r"<button[^>]*data-planting-choose-all[^>]*hidden>", new)
+    assert ">Choose all</button>" in new
     assert "data-planting-chips" in new
     assert "data-planting-done" in new
     panel_tag = re.search(r"<div[^>]*data-planting-panel[^>]*>", new).group(0)
@@ -638,6 +648,8 @@ def test_editing_a_task_drops_its_register_links_and_keeps_planting_links(client
         ),
     )
     assert response.status_code == 302
+    # An edit keeps the highlighted landing on the task itself; only creation changed.
+    assert response["Location"] == f"/calendar/2026/5/?item=task-{task.pk}"
     # The form no longer offers area or event links, so the save drops them; the
     # planting link the picker carried is kept.
     links = list(PlannedTask.objects.get(pk=task.pk).links.all())

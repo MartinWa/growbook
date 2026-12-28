@@ -95,8 +95,10 @@ cannot read is not found rather than silently ignored.
 form with a date, an optional title, an optional note, a planting picker and an
 event-type selector. The planting list is collapsed behind an **Add plantings** button:
 the button opens a panel holding the list, a search field that filters the rows as you
-type and a **Done** button that closes the panel again, and **Escape** closes the panel
-and returns focus to the button. The list shows the plantings on planned or ongoing
+type, a **Choose all** button that ticks every row the filter currently shows — rows
+hidden by the filter stay untouched, and with no filter that is every row — and a **Done**
+button that closes the panel again; **Escape** closes the panel and returns focus to the
+button. The list shows the plantings on planned or ongoing
 cycles, each row naming crop, variety, growing area, year and label; several plantings
 can be selected together, and the chosen ones are listed as chips outside the panel,
 visible and removable while the list is collapsed. Without JavaScript the button stays
@@ -118,6 +120,8 @@ path.
 Every save carries a save key and a version, so an interrupted save can be retried without
 creating a second task, and a form opened in one tab cannot overwrite a change saved in
 another. A retried save that is no longer current changes nothing and explains why.
+Saving a new task returns to the plain month the form was opened from, with no item
+opened; saving an edit keeps opening the edited task's panel.
 
 Task forms recover unsaved writing after reloads and language changes as described in
 [Unsaved writing](getting-started.md#unsaved-writing).

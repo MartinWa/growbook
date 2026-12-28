@@ -10,6 +10,7 @@
     const noResults = picker.querySelector("[data-planting-no-results]");
     const chips = picker.querySelector("[data-planting-chips]");
     const count = picker.querySelector("[data-planting-count]");
+    const chooseAll = picker.querySelector("[data-planting-choose-all]");
     if (!form || !trigger || !panel || !search || !picker.querySelector("input[type=checkbox]")) return;
     let rows = [];
     let anchor;
@@ -155,6 +156,19 @@
     });
     form.addEventListener("form:busy", () => close());
     picker.querySelector("[data-planting-done]").addEventListener("click", () => close(true));
+    if (chooseAll) {
+      chooseAll.addEventListener("click", () => {
+        // Only the rows the filter currently shows: hidden rows keep their state, a row
+        // already checked stays checked, and no visible row makes the click a no-op. Each
+        // newly checked row goes through the same change event an individual tick
+        // dispatches, so the chips and draft capture follow along.
+        for (const row of rows) {
+          if (row.row.hidden || row.input.checked) continue;
+          row.input.checked = true;
+          row.input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      });
+    }
     search.addEventListener("input", filter);
     search.addEventListener("keydown", event => {
       if (event.key !== "Enter") return;
@@ -185,6 +199,7 @@
     picker.classList.add("tags-enhanced");
     picker.querySelectorAll("[data-planting-search-panel], [data-planting-footer]").forEach(node => { node.hidden = false; });
     trigger.hidden = false;
+    if (chooseAll) chooseAll.hidden = false;
     collect();
     filter();
     syncChips();
