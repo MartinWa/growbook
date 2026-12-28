@@ -86,7 +86,10 @@ def test_submission_key_parses_an_existing_key_or_mints_a_new_one():
     # tests with a language cookie leak their activation into this thread.
     with translation.override("en"), pytest.raises(ValidationError, match="Reload the form"):
         receipts.submission_key("not-a-key")
-    with translation.override("en"), pytest.raises(ValidationError, match="Reload the capture form"):
+    with (
+        translation.override("en"),
+        pytest.raises(ValidationError, match="Reload the capture form"),
+    ):
         receipts.submission_key(
             "not-a-key", message="The save key is invalid. Reload the capture form."
         )
@@ -95,7 +98,10 @@ def test_submission_key_parses_an_existing_key_or_mints_a_new_one():
 def test_version_token_rejects_missing_and_naive_values():
     assert receipts.version_token(PROBE_DATETIME) == PROBE_DATETIME
     for value in (None, "not-a-version", datetime(2026, 5, 9, 12, 30, 45)):
-        with translation.override("en"), pytest.raises(ValidationError, match="Reload the edit form"):
+        with (
+            translation.override("en"),
+            pytest.raises(ValidationError, match="Reload the edit form"),
+        ):
             receipts.version_token(value)
 
 
