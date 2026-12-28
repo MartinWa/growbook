@@ -382,6 +382,16 @@ def test_area_history_keeps_all_years_or_the_explicit_year(
         assert overview.context["records"] == ([older] if year else [catalog["planting"]])
 
 
+@pytest.mark.parametrize("year", [None, "", 2025])
+def test_planting_details_link_the_crop_to_its_register_page(client, user, catalog, year):
+    client.force_login(user)
+    data = {} if year is None else {"year": year}
+    details = client.get(catalog["planting"].get_absolute_url(), data, HTTP_HX_REQUEST="true")
+    assert f'href="{catalog["crop"].get_absolute_url()}"' in details.text
+    history_url = reverse("garden:crop-history", args=[catalog["crop"].pk])
+    assert f'href="{history_url}' not in details.text
+
+
 def test_area_rollups_persistent_years_unknown_and_unassigned_filters(client, user, catalog):
     current = catalog["planting"]
     child = edit_area(

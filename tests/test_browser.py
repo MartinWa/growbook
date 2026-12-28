@@ -694,6 +694,9 @@ def test_capture_foundation_reflows_and_supports_keyboard(
     page.keyboard.press("Tab")
     expect(summary).to_be_focused()
     page.keyboard.press("Tab")
+    # The multi-action feature adds its button between the action block and save.
+    expect(page.locator("[data-action-add]")).to_be_focused()
+    page.keyboard.press("Tab")
     expect(page.locator("#save-entry")).to_be_focused()
     assert page.locator("#capture-form").evaluate(
         """form => [...form.querySelectorAll('[aria-describedby]')].every(input =>

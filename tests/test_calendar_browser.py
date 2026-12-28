@@ -407,6 +407,442 @@ def test_a_dismissed_panel_does_not_return_after_a_language_change(
         expect(page.locator("dialog[data-calendar-panel]")).to_have_count(0)
 
 
+def test_day_cell_task_shortcut_preserves_items_and_survives_filtering(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        event = page.locator('.calendar-day[data-date="2026-05-10"] .calendar-item-title').first
+        event.click()
+        panel = page.locator("dialog[data-calendar-panel]")
+        expect(panel).to_be_visible()
+        assert "item=event-" in page.url
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+
+        # Filtering replaces the results, so the new grid needs its own delegated handler.
+        page.locator("[data-filter-disclosure] > summary").click()
+        page.get_by_role("checkbox", name="Planting events").check()
+        expect(page).to_have_url(re.compile(r"type=event"))
+        page.locator('.calendar-day[data-date="2026-05-12"]').click()
+        task_url = reverse("planner:task-new", args=[2026, 5]) + "?date=2026-05-12"
+        expect(page).to_have_url(live_server.url + task_url)
+        expect(page.locator("input[name=planned_date]")).to_have_value("2026-05-12")
+
+
+def test_shift_clicking_a_day_cell_leaves_the_url_unchanged(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        url = page.url
+        cell = page.locator('.calendar-day[data-date="2026-05-12"]')
+        cell.click(modifiers=["Shift"])
+        expect(page).to_have_url(url)
+        # The cell is live: an unmodified click opens the task form as usual.
+        cell.click()
+        task_url = reverse("planner:task-new", args=[2026, 5]) + "?date=2026-05-12"
+        expect(page).to_have_url(live_server.url + task_url)
+
+
+def test_selecting_a_day_cells_text_does_not_open_the_task_form(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        url = page.url
+        cell = page.locator('.calendar-day[data-date="2026-05-12"]')
+        box = cell.bounding_box()
+        assert box is not None
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        # The selection is set between press and release so the click the release fires
+        # carries it, as a drag-release does; a press alone may or may not collapse one.
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.evaluate(
+            """() => {
+                const number = document.querySelector(
+                    '.calendar-day[data-date="2026-05-12"] .calendar-day-number'
+                );
+                const range = document.createRange();
+                range.selectNodeContents(number);
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }"""
+        )
+        assert page.evaluate("window.getSelection().toString()")
+        page.mouse.up()
+        expect(page).to_have_url(url)
+        # The cell is live: with the selection cleared, a plain click opens the task form.
+        # A press on non-text cell area does not collapse a selection on its own.
+        page.evaluate("window.getSelection().removeAllRanges()")
+        assert page.evaluate("window.getSelection().toString()") == ""
+        cell.click()
+        task_url = reverse("planner:task-new", args=[2026, 5]) + "?date=2026-05-12"
+        expect(page).to_have_url(live_server.url + task_url)
+
+
+def test_the_planting_picker_filters_as_you_type_and_saves_several(
+    browser_endpoint, live_server, user, garden
+):
+    from planner.models import PlannedTask
+
+    second = create_planting(
+        actor=user,
+        crop=garden.crop,
+        start_year=2026,
+        area=garden.other,
+        label="Synthetic far batch",
+    ).record
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("input[name=title]").fill("Synthetic picked task")
+        trigger = page.locator("[data-planting-trigger]")
+        panel = page.locator("[data-planting-panel]")
+        # The list is collapsed behind its button until the panel is opened.
+        expect(trigger).to_be_visible()
+        expect(panel).to_be_hidden()
+        trigger.click()
+        expect(panel).to_be_visible()
+        search = page.locator("[data-planting-search]")
+        expect(search).to_be_visible()
+        boxes = page.locator("input[name=plantings]")
+        expect(boxes).to_have_count(3)
+        # Whitespace-split terms match anywhere in the row's text.
+        search.fill("far")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(2)
+        search.fill("synthetic far batch")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(1)
+        search.fill("no such planting")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(0)
+        expect(page.locator("[data-planting-no-results]")).to_be_visible()
+        search.fill("")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(3)
+        page.locator(f'input[name=plantings][value="planting-{garden.planting.pk}"]').check()
+        page.locator(f'input[name=plantings][value="planting-{second.pk}"]').check()
+        expect(page.locator("[data-planting-chips] li")).to_have_count(2)
+        page.get_by_role("button", name="Done", exact=True).click()
+        expect(panel).to_be_hidden()
+        # The chosen plantings stay visible as chips outside the collapsed panel.
+        expect(page.locator("[data-planting-chips] li")).to_have_count(2)
+        page.locator("select[name=event_kind]").select_option("planting_out")
+        page.get_by_role("button", name="Save task").click()
+        # A new task lands on the plain month, with no item opened.
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
+    task = PlannedTask.objects.get(title="Synthetic picked task")
+    assert set(task.links.values_list("planting_id", flat=True)) == {
+        garden.planting.pk,
+        second.pk,
+    }
+    assert set(task.links.values_list("event_kind", flat=True)) == {"planting_out"}
+
+
+def test_the_planting_picker_button_opens_the_panel_and_done_closes_it(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        trigger = page.locator("[data-planting-trigger]")
+        panel = page.locator("[data-planting-panel]")
+        expect(trigger).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_have_attribute("aria-controls", "id_plantings_choices")
+        expect(panel).to_be_hidden()
+        trigger.click()
+        expect(panel).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("[data-planting-search]")).to_be_visible()
+        expect(page.locator("[data-planting-done]")).to_be_visible()
+        page.locator("[data-planting-done]").click()
+        expect(panel).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+        # The button toggles the panel shut again too.
+        trigger.click()
+        expect(panel).to_be_visible()
+        trigger.click()
+        expect(panel).to_be_hidden()
+        expect(trigger).to_be_focused()
+
+
+def test_the_planting_picker_keyboard_open_escape_and_focus_return(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("input[name=title]").fill("Synthetic keyboard task")
+        trigger = page.locator("[data-planting-trigger]")
+        panel = page.locator("[data-planting-panel]")
+        trigger.focus()
+        page.keyboard.press("Enter")
+        expect(panel).to_be_visible()
+        # Keyboard opening moves focus into the search field.
+        expect(page.locator("[data-planting-search]")).to_be_focused()
+        # Everything is operable without a mouse: typing filters, Enter jumps to the
+        # first match instead of submitting the form, Space toggles the choice.
+        page.keyboard.type("batch")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(1)
+        page.keyboard.press("Enter")
+        assert page.evaluate("document.activeElement.value") == f"planting-{garden.planting.pk}"
+        page.keyboard.press("Space")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(1)
+        expect(page.locator("[data-planting-chips] li")).to_have_count(1)
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(trigger).to_be_focused()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        # The selection survives the collapse as a chip outside the panel.
+        expect(page.locator("[data-planting-chips]")).to_be_visible()
+        expect(page.locator("[data-planting-chips] li")).to_have_count(1)
+        # Neither Enter submitted the form.
+        expect(page).to_have_url(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+
+
+def test_the_planting_picker_choose_all_selects_only_the_visible_rows(
+    browser_endpoint, live_server, user, garden
+):
+    create_planting(
+        actor=user,
+        crop=garden.crop,
+        start_year=2026,
+        area=garden.other,
+        label="Synthetic far batch",
+    )
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("[data-planting-trigger]").click()
+        search = page.locator("[data-planting-search]")
+        expect(page.locator("input[name=plantings]")).to_have_count(3)
+        choose_all = page.get_by_role("button", name="Choose all", exact=True)
+        expect(choose_all).to_be_visible()
+        # A filter that matches nothing makes the click a no-op.
+        search.fill("no such planting")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(0)
+        choose_all.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(0)
+        expect(page.locator("[data-planting-chips] li")).to_have_count(0)
+        # Filtered to a subset, Choose all works by keyboard and checks only the shown
+        # rows; the hidden row stays unchecked.
+        search.fill("batch")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(2)
+        choose_all.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(2)
+        expect(page.locator("input[name=plantings]:visible:checked")).to_have_count(2)
+        # The row hidden by the filter stays unchecked (both visible rows are checked).
+        hidden = page.locator("input[name=plantings]:not(:checked)")
+        expect(hidden).to_have_count(1)
+        expect(hidden).to_be_hidden()
+        assert hidden.evaluate("box => box.checked") is False
+        # Chips and the match count follow the same sync path as individual selections.
+        expect(page.locator("[data-planting-chips] li")).to_have_count(2)
+        expect(page.locator("[data-planting-count]")).to_have_text("2 matches")
+        # With no filter every row is shown, and rows already checked stay checked.
+        search.fill("")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(3)
+        choose_all.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("input[name=plantings]:checked")).to_have_count(3)
+        expect(page.locator("[data-planting-chips] li")).to_have_count(3)
+
+
+def test_planting_chips_are_removable_while_the_panel_is_collapsed(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        trigger = page.locator("[data-planting-trigger]")
+        panel = page.locator("[data-planting-panel]")
+        box = page.locator(f'input[name=plantings][value="planting-{garden.planting.pk}"]')
+        trigger.click()
+        box.check()
+        page.locator("[data-planting-done]").click()
+        expect(panel).to_be_hidden()
+        chips = page.locator("[data-planting-chips] li")
+        expect(chips).to_have_count(1)
+        # The chip's remove button works while the list is collapsed.
+        page.locator("[data-planting-chips] button").click()
+        expect(chips).to_have_count(0)
+        expect(page.locator("[data-planting-chips]")).to_be_hidden()
+        expect(trigger).to_be_focused()
+        # The removal reached the checkbox itself, not only the chip.
+        trigger.click()
+        expect(box).not_to_be_checked()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+
+
+def test_the_planting_picker_with_one_choice_keeps_the_panel_and_the_chip_text(
+    browser_endpoint, live_server, user
+):
+    from planner.models import PlannedTask
+
+    crop = create_crop(actor=user, name="Synthetic solo crop").record
+    planting = create_planting(
+        actor=user, crop=crop, start_year=2026, label="Synthetic solo batch"
+    ).record
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("input[name=title]").fill("Synthetic solo task")
+        trigger = page.locator("[data-planting-trigger]")
+        panel = page.locator("[data-planting-panel]")
+        search = page.locator("[data-planting-search]")
+        box = page.locator(f'input[name=plantings][value="planting-{planting.pk}"]')
+        # Exactly one choice: its row must never climb into the panel itself.
+        expect(page.locator("input[name=plantings]")).to_have_count(1)
+        label_text = box.evaluate(
+            "input => input.closest('label').textContent.replace(/\\s+/g, ' ').trim()"
+        )
+        trigger.click()
+        expect(panel).to_be_visible()
+        search.fill("no such planting")
+        # The list hides, but the panel, its search and Done stay usable.
+        expect(panel).to_be_visible()
+        expect(search).to_be_visible()
+        expect(search).to_be_focused()
+        expect(page.locator("[data-planting-done]")).to_be_visible()
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(0)
+        expect(page.locator("[data-planting-no-results]")).to_be_visible()
+        search.fill("")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(1)
+        box.check()
+        # The chip carries the choice's own label text, not the panel's text.
+        expect(page.locator("[data-planting-chips] li span")).to_have_text(label_text)
+        page.locator("[data-planting-done]").click()
+        expect(panel).to_be_hidden()
+        # Reopening the panel shows the choice again.
+        trigger.click()
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(1)
+        page.locator("[data-planting-done]").click()
+        page.locator("select[name=event_kind]").select_option("sowing")
+        page.get_by_role("button", name="Save task").click()
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
+    task = PlannedTask.objects.get(title="Synthetic solo task")
+    assert set(task.links.values_list("planting_id", flat=True)) == {planting.pk}
+
+
+def test_the_error_summary_link_clears_the_picker_filter_and_focuses_the_choice(
+    browser_endpoint, live_server, user
+):
+    from planner.models import PlannedTask
+
+    crop = create_crop(actor=user, name="Synthetic error crop").record
+    first = create_planting(
+        actor=user, crop=crop, start_year=2026, label="Synthetic first batch"
+    ).record
+    create_planting(actor=user, crop=crop, start_year=2026, label="Synthetic second batch")
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("input[name=title]").fill("Synthetic error task")
+        # A malformed address no rendered choice carries, submitted as a planting.
+        page.evaluate(
+            """() => {
+              const box = document.createElement("input");
+              box.type = "checkbox";
+              box.name = "plantings";
+              box.value = "bogus";
+              box.checked = true;
+              document.getElementById("task-form").append(box);
+            }"""
+        )
+        page.get_by_role("button", name="Save task").click()
+        expect(page.locator("#task-errors")).to_be_focused()
+        link = page.locator("#task-errors .error-summary").get_by_role(
+            "link", name="Plantings", exact=True
+        )
+        expect(link).to_be_visible()
+        # Filter the panel to zero matches, then follow the error link into the picker.
+        page.locator("[data-planting-trigger]").click()
+        search = page.locator("[data-planting-search]")
+        search.fill("no such planting")
+        expect(page.locator('input[name=plantings][value^="planting-"]:visible')).to_have_count(0)
+        link.click()
+        # The panel opens with the filter cleared and the named choice focused.
+        expect(page.locator("[data-planting-panel]")).to_be_visible()
+        expect(search).to_have_value("")
+        expect(page.locator('input[name=plantings][value^="planting-"]:visible')).to_have_count(2)
+        expect(page.locator("[data-planting-no-results]")).to_be_hidden()
+        assert page.evaluate("document.activeElement.value") == f"planting-{first.pk}"
+    assert not PlannedTask.objects.exists()
+
+
+def test_clicking_outside_the_planting_picker_dismisses_the_panel(
+    browser_endpoint, live_server, user
+):
+    crop = create_crop(actor=user, name="Synthetic dismiss crop").record
+    create_planting(actor=user, crop=crop, start_year=2026, label="Synthetic dismiss batch")
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        trigger = page.locator("[data-planting-trigger]")
+        panel = page.locator("[data-planting-panel]")
+        trigger.click()
+        expect(panel).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "true")
+        # A press outside the panel light-dismisses it. The popover sits in the top
+        # layer and intercepts clicks it covers, so pick a point beside it.
+        box = panel.bounding_box()
+        assert box is not None
+        x = box["x"] - 10 if box["x"] > 10 else min(box["x"] + box["width"] + 10, 1270)
+        page.mouse.click(x, box["y"] + box["height"] / 2)
+        expect(panel).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        # Focus follows the press out of the panel.
+        assert page.evaluate(
+            "!document.querySelector('[data-planting-panel]').contains(document.activeElement)"
+        )
+        # The choices are still there when the panel is reopened.
+        trigger.click()
+        expect(panel).to_be_visible()
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(1)
+
+
+def test_the_planting_picker_keeps_the_plain_checkbox_list_without_javascript(
+    browser_endpoint, live_server, user, garden
+):
+    from planner.models import PlannedTask
+
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        plain_context = page.context.browser.new_context(
+            java_script_enabled=False, viewport={"width": 1280, "height": 900}
+        )
+        try:
+            plain_context.add_cookies(page.context.cookies())
+            plain = plain_context.new_page()
+            plain.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+            # The collapse is JS-applied: without script the trigger and the search stay
+            # hidden and the plain checkbox list is visible and usable.
+            expect(plain.locator("[data-planting-trigger]")).to_be_hidden()
+            expect(plain.locator("[data-planting-search]")).to_be_hidden()
+            expect(plain.locator("[data-planting-choose-all]")).to_be_hidden()
+            expect(plain.locator("[data-planting-panel]")).to_be_visible()
+            box = plain.locator(f'input[name=plantings][value="planting-{garden.planting.pk}"]')
+            expect(box).to_be_visible()
+            plain.locator("input[name=title]").fill("Synthetic plain task")
+            box.check()
+            plain.locator("select[name=event_kind]").select_option("sowing")
+            plain.get_by_role("button", name="Save task").click()
+            expect(plain).to_have_url(re.compile(r"/calendar/2026/5/$"))
+        finally:
+            plain_context.close()
+    task = PlannedTask.objects.get(title="Synthetic plain task")
+    assert set(task.links.values_list("planting_id", flat=True)) == {garden.planting.pk}
+    assert set(task.links.values_list("event_kind", flat=True)) == {"sowing"}
+
+
 def test_a_task_can_be_added_and_ticked_off_from_the_month(browser_endpoint, live_server, user):
     with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
         login(page, live_server, user, "en")
@@ -415,6 +851,11 @@ def test_a_task_can_be_added_and_ticked_off_from_the_month(browser_endpoint, liv
         page.locator("input[name=planned_date]").fill("2026-05-14")
         page.locator("input[name=title]").fill("Synthetic browser task")
         page.get_by_role("button", name="Save task").click()
+        # A new task lands on the plain month with no item opened; the panel is then
+        # opened from the task's own day cell, as any other item's would be.
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/$"))
+        link = page.locator('.calendar-day[data-date="2026-05-14"] a[href*="item=task-"]')
+        link.click()
         expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
         panel = page.locator("dialog[data-calendar-panel]")
         expect(panel).to_be_visible()

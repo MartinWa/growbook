@@ -17,6 +17,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from core.forms import DeleteForm, form_error, valid_post
 from diary.models import DiaryLink
+from garden.models import Planting, PlantingCycle
 
 from . import queries, services
 from .forms import CalendarFilterForm, TaskActionForm, TaskForm, parse_link
@@ -253,10 +254,13 @@ def _valid_month(year, month):
         raise Http404
 
 
-def _task_initial(record=None, *, planned_date=None, title="", note="", links=()):
-    initial = {"planned_date": planned_date, "title": title, "note": note}
-    if links:
-        initial["link"] = [f"{field}-{pk}" for field, pk in links]
+def _task_initial(record=None, *, planned_date=None, title="", note="", event_kind=""):
+    initial = {
+        "planned_date": planned_date,
+        "title": title,
+        "note": note,
+        "event_kind": event_kind,
+    }
     if record is not None:
         initial.update(
             {
@@ -284,44 +288,59 @@ def _link_address(link):
 
 
 def _source_task_values(item, year, month):
-    """Prefill a new task from a previous-year item, always asking for a date."""
+    """Prefill a new task from a previous-year item, always asking for a date.
+
+    The form offers plantings and one event type only, so older link shapes are mapped
+    onto those: a planting link keeps its planting and kind, an outstanding event link
+    becomes its planting with the event's kind, and area, crop, variety and recorded
+    event links have no counterpart and are left out. Only plantings on a planned or
+    ongoing cycle are copied, because the save refuses any other: a planting whose cycle
+    has since finished is left out rather than preselected and then refused.
+    """
     day = min(item.day.day, queries.month_bounds(year, month)[1].day)
-    link = ()
+    candidates = []
     if item.task is not None:
         title = item.task.title
         note = item.task.note
-        # A recorded event belongs to the year that recorded it, so a copy does not carry
-        # that link forward; an outstanding one may still be the work this task is for.
-        first = next(
-            (
-                candidate
-                for candidate in item.task.links.all()
-                if candidate.event_id is None or candidate.event.actual_date is None
-            ),
-            None,
-        )
-        link = _link_address(first)
+        for link in item.task.links.all():
+            if link.planting_id is not None:
+                candidates.append((link.planting_id, link.event_kind))
+            elif link.event_id is not None and link.event.actual_date is None:
+                # A recorded event belongs to the year that recorded it, so a copy does
+                # not carry that link forward; an outstanding one may still be the work
+                # this task is for.
+                candidates.append((link.event.planting_id, link.event.kind))
     elif item.event is not None:
         planting = item.event.planting
         title = f"{item.event.get_kind_display()}: {planting.label or planting.crop}"
         note = item.event.note
-        link = ("planting", planting.pk)
+        candidates.append((planting.pk, item.event.kind))
     else:
         title = item.entry.title
         note = item.entry.body.strip()
         # The calendar prefetches planting links only, and that cached queryset is
         # what ``entry.links`` returns, so ask the table for every link kind.
         entry_links = list(DiaryLink.objects.filter(entry=item.entry))
-        first = next((link for link in entry_links if link.planting_id is not None), None)
-        if first is None and len(entry_links) == 1:
-            first = entry_links[0]
-        link = _link_address(first)
-    return _task_initial(
+        candidates.extend(
+            (link.planting_id, None) for link in entry_links if link.planting_id is not None
+        )
+    open_pks = set(
+        Planting.objects.filter(
+            pk__in={pk for pk, _kind in candidates},
+            cycle__status__in=[PlantingCycle.Status.PLANNED, PlantingCycle.Status.ONGOING],
+        ).values_list("pk", flat=True)
+    )
+    kept = [(pk, kind) for pk, kind in candidates if pk in open_pks]
+    kinds = {kind for _pk, kind in kept}
+    kind = kinds.pop() if len(kinds) == 1 else None
+    initial = _task_initial(
         planned_date=date(year, month, day),
         title=title,
         note=note,
-        links=(link,) if link else (),
+        event_kind=kind or "",
     )
+    initial["plantings"] = [f"planting-{pk}" for pk in dict.fromkeys(pk for pk, _kind in kept)]
+    return initial
 
 
 def _requested_date(request, year, month):
@@ -352,7 +371,7 @@ def task_new(request, year, month):
         if item is None:
             raise Http404
         initial = _source_task_values(item, year, month)
-        current_links = tuple(parse_link(value) for value in initial.get("link") or ())
+        current_links = tuple(parse_link(value) for value in initial.get("plantings") or ())
     form = TaskForm(
         request.POST if request.method == "POST" else None,
         initial=initial,
@@ -407,12 +426,15 @@ def _task_write(request, form, context, *, record):
         else:
             saved = _("Task already saved.") if result.replayed else _("Task saved.")
             messages.success(request, saved)
+            # A new task returns to the plain month the form was opened from, with no
+            # item opened; an edit keeps the highlighted landing on the task itself.
+            target = context["cancel_url"] if record is None else _task_url(result.task)
             if request.headers.get("HX-Request") == "true":
                 response = HttpResponse(status=204)
-                response["HX-Redirect"] = _task_url(result.task)
+                response["HX-Redirect"] = target
                 response["X-Growbook-Saved-Key"] = str(values["submission_key"])
                 return response
-            return redirect(_task_url(result.task))
+            return redirect(target)
     if request.headers.get("HX-Request") == "true":
         return render(request, "planner/form_errors.html", {"form": form}, status=status)
     return render(request, "planner/task_form.html", context, status=status)
@@ -421,10 +443,25 @@ def _task_write(request, form, context, *, record):
 @require_http_methods(["GET", "POST"])
 def task_edit(request, pk):
     record = get_object_or_404(PlannedTask, pk=pk)
-    current_links = tuple(_link_address(link) for link in record.links.all())
+    links = list(record.links.all())
+    if request.method == "GET" and any(link.planting_id is None for link in links):
+        # The form offers plantings only, so a save drops the older link shapes; say so
+        # when the form is opened rather than after the reader has saved.
+        messages.warning(
+            request,
+            _(
+                "Saving this task drops its links to growing areas, crops, varieties and "
+                "planting events, which this form no longer offers; planting links are kept."
+            ),
+        )
+    current_links = tuple(_link_address(link) for link in links)
+    # The form carries one event type for all of a task's plantings; preselect it when
+    # the linked rows agree, and let the reader choose when they do not.
+    kinds = {link.event_kind for link in links if link.planting_id is not None}
+    kind = kinds.pop() if len(kinds) == 1 else None
     form = TaskForm(
         request.POST if request.method == "POST" else None,
-        initial=_task_initial(record),
+        initial=_task_initial(record, event_kind=kind or ""),
         current_links=current_links,
     )
     context = {

@@ -16,10 +16,13 @@ behavior — saving, retries, navigation between pages — is in
   it has a date.
 - **Planned tasks** are the calendar's own small notes for work ahead. A task with no
   completion date sits on its planned date. **Mark done** completes it, moves it to the day
-  it was done and writes the one linked record that defines that completion, as [To do](#to-do)
-  describes; **Reopen task** clears the completion day and puts the task back on its planned
-  date. A task may link a growing area, crop, variety, planting or planting event, or several
-  of them, and the links are what the area, crop, variety and planting filters match.
+  it was done and writes the records its links name, as [To do](#to-do) describes;
+  **Reopen task** clears the completion day and puts the task back on its planned
+  date. A task may link any number of plantings, each carrying the event type a tick
+  records on it, and the links are what the area, crop, variety and planting filters
+  match. A task with no plantings is a general task; one saved before the planting
+  picker existed may still carry links to an area, crop, variety or planting event
+  until it is edited.
 - **One item for the first recorded event.** When an observation records planting events,
   the calendar pairs it with the first of them and shows a single item that opens both, with
   the two icons side by side on one row and the observation's title as its text. The item
@@ -58,11 +61,13 @@ behavior — saving, retries, navigation between pages — is in
 ## Opening an item
 
 Selecting a label opens a panel with its full title, its date, what kind of item it is, its
-note and links to the records it belongs to. A combined item links both the observation
+note and links to the records it belongs to. A task's meta names each of its linked
+plantings with the event type a tick records on it. A combined item links both the observation
 and the planting event; an event links to its planting. A task shows its planned date when
 it was completed on another day, and carries **Mark done** or **Reopen task**, **Edit task**
 and **Delete task**. **Escape** or the close button closes the panel and returns focus to
-the label you opened.
+the label you opened. Clicking an item label still opens this panel; the separate day-cell
+shortcut for [writing a task](#writing-a-task) does not change that.
 
 A day shows up to three labels. **+N more** opens the same panel listing everything on
 that day, and each label there opens its own panel. The open item and the open day are
@@ -87,14 +92,36 @@ cannot read is not found rather than silently ignored.
 ## Writing a task
 
 **New task** in the control row, beside the month navigation and the filters, opens a
-form with a date, an optional title, an optional note and any number of linked records,
-chosen together in one list. One of the title or the note is required. **Edit task** in
-the panel changes the same fields, and **Delete task** asks for confirmation. A completed
-task keeps its completion day when it is edited.
+form with a date, an optional title, an optional note, a planting picker and an
+event-type selector. The planting list is collapsed behind an **Add plantings** button:
+the button opens a panel holding the list, a search field that filters the rows as you
+type, a **Choose all** button that ticks every row the filter currently shows — rows
+hidden by the filter stay untouched, and with no filter that is every row — and a **Done**
+button that closes the panel again; **Escape** closes the panel and returns focus to the
+button. The list shows the plantings on planned or ongoing
+cycles, each row naming crop, variety, growing area, year and label; several plantings
+can be selected together, and the chosen ones are listed as chips outside the panel,
+visible and removable while the list is collapsed. Without JavaScript the button stays
+hidden and the plain checkbox list is shown. The event type is required when plantings
+are linked, and a chosen event type needs at least one linked planting: ticking the task
+records an event of that type on each linked planting, dated the day the task is done.
+One of the title or the note is required. **Edit task** in the panel changes the same
+fields, and **Delete task** asks for confirmation. A completed task keeps its completion
+day when it is edited. Saving an edit drops any links to growing areas, crops, varieties
+and planting events an older task may carry, because the form no longer offers them;
+planting links are kept, including one whose cycle has since finished. The edit form says
+so in a warning when an older task still carries such links.
+
+With JavaScript, clicking an empty area of an in-month day cell opens the same form with
+that cell's date preselected. Item links, buttons and inputs keep their own behavior, and
+selecting text does not trigger the shortcut. **New task** remains the keyboard and no-JavaScript
+path.
 
 Every save carries a save key and a version, so an interrupted save can be retried without
 creating a second task, and a form opened in one tab cannot overwrite a change saved in
 another. A retried save that is no longer current changes nothing and explains why.
+Saving a new task returns to the plain month the form was opened from, with no item
+opened; saving an edit keeps opening the edited task's panel.
 
 Task forms recover unsaved writing after reloads and language changes as described in
 [Unsaved writing](getting-started.md#unsaved-writing).
@@ -104,29 +131,32 @@ Task forms recover unsaved writing after reloads and language changes as describ
 Last in the side column, **To do** lists the month's planned tasks, collapsed until you
 open it. Each row carries a tick, the day the task is planned for and the task itself,
 which opens the same panel as the grid, and a task with several links names each of them
-under the title. A tick completes the task and the record that defines it: a linked
-planting's cycle starts on that day, and a linked planting event is dated as done, in
-place, without recording a second event. Dating an event that records a growing area also
+under the title. A tick completes the task and records what its links name: for each
+linked planting it records an event of the task's chosen type, dated the day the task was
+done, and a linked planting event of an older task is dated as done, in place, without
+recording a second event. Dating an event that records a growing area also
 makes that the planting's current area, and the tick's own line says so; see
-[Events](plantings.md#events). Other links — a growing area, crop or variety — describe
-where the work belongs and are left unchanged.
+[Events](plantings.md#events). A link that only describes where the work belongs is left
+unchanged.
 
 A tick keeps a date an event already has: two tasks may link one event, and the second
-tick says the event is already recorded rather than moving it. When a task links both a
-planting and an event of that planting's cycle, the cycle records the completion and the
-event is left alone — unless that cycle was already running from another day, which does
-not record this one, so the event carries the completion instead.
+tick says the event is already recorded rather than moving it. Each linked planting gets
+its own event from its own tick, so two tasks that link the same planting and are ticked
+on the same day record two events; a retried or resumed tick never records a second one,
+because every write carries a key derived from the submission. Reopening a task and
+ticking it again is a new submission with its own key, so it records a second event on
+the same planting.
 
 A tick is final. It reports one line per link, and a link that cannot be written says why
 and names the links the same tick already wrote. When a link fails — because that record
 changed while the tick ran, or because it cannot be written — the calendar opens the task
 with **Finish this tick**, which resends the same submission and writes what the first
-attempt did not reach. Links a tick leaves alone on purpose, such as one whose cycle already
-records the day, are reported and need no second attempt. The day the task was ticked with is
+attempt did not reach. Links a tick leaves alone on purpose, such as an event that already
+carries a date, are reported and need no second attempt. The day the task was ticked with is
 kept, so a retry afterwards — even the next day — writes the same day to the remaining links.
 That offer belongs to the task that stopped: opening another task shows its own actions, and
 the calendar's links do not carry the unfinished tick with them. **Reopen task** clears the
-completion day only: the cycle keeps its start and the event keeps its date, so reopening is
+completion day only: the recorded event keeps its date, so reopening is
 not an undo.
 Ticking completes the task whatever a link reports, so a task is never left half planned.
 
@@ -135,13 +165,20 @@ Ticking completes the task whatever a link reports, so a task is never left half
 The side column's first panel lists the same month one year earlier: planting events,
 observations, tasks and any paired items, each linking to its record. It follows the
 active filters, and a task appears on the day it was completed. **Add to this year** opens
-the same task form with the previous year's title, note, link and day; the date is always
-yours to choose, and saving creates an ordinary task in the shown month. A link to an event
-that is already recorded stays in its own year, so the copy carries only an outstanding
-event or a register. Nothing is copied into the current year automatically.
+the same task form with the previous year's title, note, plantings and day; the date is
+always yours to choose, and saving creates an ordinary task in the shown month. The old
+link shapes are mapped onto the picker: a planting link keeps its planting and event type,
+and an outstanding event link becomes its planting with the event's type, while a task's
+links to areas, crops, varieties and events it already recorded are left out, since the
+form has no counterpart for them. An event item copies its planting and type whether or
+not the event is recorded. Only plantings on a planned or ongoing cycle are preselected:
+one whose cycle has since finished is left out, because the save would refuse it. Nothing
+is copied into the current year automatically.
 
-An observation copies its planting link, or its sole area, crop or variety link. Several
-non-planting tags leave the task unlinked so you can choose the record yourself.
+An observation copies its planting links, again only those on a planned or ongoing cycle.
+Area, crop and variety tags have no counterpart
+in the picker, so a copy of an observation tagged only with those starts unlinked and you
+choose the record yourself.
 
 ## Monthly overview
 
@@ -174,6 +211,7 @@ text for assistive technology. The pictures are original artwork made for GrowBo
 
 Planting events and diary observations are written where they belong: in
 [Plantings](plantings.md) and [Diary](diary.md). Ticking a task is the one write the
-calendar makes outside its own tasks: it starts the linked planting's cycle and dates the
-linked planting event. Every other change is made where the record lives, and the panel
+calendar makes outside its own tasks: it records the chosen event type on each linked
+planting, dated the day the task was done, and dates a linked planting event of an older
+task. Every other change is made where the record lives, and the panel
 links each item to it.

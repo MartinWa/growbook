@@ -1,4 +1,4 @@
-/* Calendar panel: a native modal dialog over server-rendered content. */
+/* Calendar panels and the day-cell task shortcut. */
 (() => {
   "use strict";
 
@@ -50,7 +50,23 @@
     dialog.querySelector("[data-calendar-panel-focus]")?.focus();
   }
 
+  function initializeGrid(grid) {
+    if (grid.dataset.calendarGridReady) return;
+    grid.dataset.calendarGridReady = "true";
+    grid.addEventListener("click", event => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest("a, button, input, select, textarea")) return;
+      // Selecting a day's text is not a request to create a task.
+      if (window.getSelection()?.toString()) return;
+      const cell = target.closest("td[data-new-task-url]");
+      if (!cell || !grid.contains(cell) || !cell.dataset.newTaskUrl) return;
+      window.location.assign(cell.dataset.newTaskUrl);
+    });
+  }
+
   document.querySelectorAll("[data-calendar-panel]").forEach(initialize);
+  document.querySelectorAll(".calendar-grid").forEach(initializeGrid);
   document.addEventListener("growbook:results", event => {
     const root = event.detail?.root || document;
     const query = root.dataset?.calendarNavigationQuery;
@@ -62,5 +78,6 @@
       }
     }
     root.querySelectorAll("[data-calendar-panel]").forEach(initialize);
+    root.querySelectorAll(".calendar-grid").forEach(initializeGrid);
   });
 })();

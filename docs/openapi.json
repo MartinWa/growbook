@@ -2298,6 +2298,7 @@
                 "sowing",
                 "transplant",
                 "replanting",
+                "planting_out",
                 "harvest_start",
                 "harvest_end",
                 "other"
@@ -4505,6 +4506,7 @@
               "sowing",
               "transplant",
               "replanting",
+              "planting_out",
               "harvest_start",
               "harvest_end",
               "other"
@@ -4546,6 +4548,7 @@
               "sowing",
               "transplant",
               "replanting",
+              "planting_out",
               "harvest_start",
               "harvest_end",
               "other"

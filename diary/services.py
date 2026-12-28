@@ -1,5 +1,6 @@
 """The only supported diary writer: all photos and the entry commit together."""
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import date as Date
 
@@ -52,7 +53,7 @@ class CaptureResult:
 
 
 def payload_fingerprint(
-    date, body, photos, links=(), *, title="", action=None, show_in_calendar=False
+    date, body, photos, links=(), *, title="", action=None, actions=None, show_in_calendar=False
 ):
     payload = {
         "version": 1,
@@ -68,10 +69,34 @@ def payload_fingerprint(
         payload["title"] = title
     if action is not None:
         payload["action"] = action
+    # Several actions are listed only then; a single action keeps the legacy key and shape.
+    if actions:
+        payload["actions"] = actions
     # Hidden entries preserve receipts issued before calendar visibility existed.
     if show_in_calendar:
         payload["show_in_calendar"] = True
     return receipts.fingerprint(payload, sort_keys=False)
+
+
+def _action_receipt_keys(pairs):
+    """The fingerprint keys for normalized (action, photos) pairs.
+
+    One action keeps today's ``action`` key byte-for-byte; several actions add an
+    ``actions`` list instead, and no action adds nothing (non-empty-only compat rule).
+    """
+    payloads = [action_payload(action, photos) for action, photos in pairs]
+    if len(payloads) == 1:
+        return {"action": payloads[0]}
+    if payloads:
+        return {"actions": payloads}
+    return {}
+
+
+def _action_planting_ids(action):
+    """The existing plantings a normalized action writes; a new planting has none yet."""
+    if action["kind"] == "new":
+        return ()
+    return (action["values"]["planting_id"], *action.get("plantings", ()))
 
 
 def check_receipt(key, author_id, fingerprint):
@@ -109,11 +134,11 @@ def _write_entry(
     body,
     show_in_calendar,
     links,
-    action,
+    actions,
+    action_rows,
     key,
     fingerprint,
     rows,
-    planting_rows,
 ):
     """Share fresh actor/receipt checks and one atomic writer for both media paths."""
     with transaction.atomic(), validated_write():
@@ -123,10 +148,15 @@ def _write_entry(
         if result:
             return result
         resolved_links = _resolve_links(links)
-        events = ()
-        if action is not None:
-            action_result = execute_action(action, planting_rows)
-            events = action_result.events
+        events = []
+        for index, (action, planting_rows) in enumerate(zip(actions, action_rows, strict=True)):
+            try:
+                action_result = execute_action(action, planting_rows)
+            except ValidationError as exc:
+                # Route the failure to the action block that caused it on a re-render.
+                exc.action_index = index
+                raise
+            events.extend(action_result.events)
             for planting in action_result.plantings:
                 resolved_links[("planting", planting.pk)] = planting
         entry = DiaryEntry(
@@ -164,8 +194,15 @@ def create_entry(
     action=None,
     planting_uploads=(),
     show_in_calendar=False,
+    actions=None,
+    action_uploads=None,
 ):
-    """Process outside atomic; revalidate shared state inside the serialized write."""
+    """Process outside atomic; revalidate shared state inside the serialized write.
+
+    ``action``/``planting_uploads`` are the original single-action call shape.
+    ``actions``/``action_uploads`` save several typed actions in one atomic unit,
+    with one photo list per action aligned by position.
+    """
     if connection.in_atomic_block:
         raise RuntimeError("Call create_entry outside any existing transaction.")
     if not author.is_authenticated or not author.is_active:
@@ -179,21 +216,55 @@ def create_entry(
     body = body.strip()
     links = _normalize_links(links)
     uploads = list(uploads)
-    action = normalize_action(action, date)
-    planting_uploads = list(planting_uploads)
-    if planting_uploads and (action is None or action["kind"] != "new"):
-        raise ValidationError(_("Planting photos require a new planting."))
+    if actions is None:
+        # The original single-action call shape.
+        actions = [action] if action is not None else []
+        groups = [list(planting_uploads)] if actions else []
+        if planting_uploads and not actions:
+            raise ValidationError(_("Planting photos require a new planting."))
+    else:
+        if action is not None or planting_uploads:
+            raise ValueError("Pass either action/planting_uploads or actions/action_uploads.")
+        actions = list(actions)
+        groups = [list(group) for group in action_uploads] if action_uploads is not None else []
+        if action_uploads is not None and len(groups) != len(actions):
+            raise ValueError("action_uploads must hold one photo list per action.")
+        if not groups:
+            groups = [[] for _ in actions]
+    pairs = []
+    for index, (typed, group) in enumerate(zip(actions, groups, strict=True)):
+        try:
+            normalized = normalize_action(typed, date)
+        except ValidationError as exc:
+            exc.action_index = index
+            raise
+        if normalized is None:
+            if group:
+                raise ValidationError(_("Planting photos require a new planting."))
+            continue
+        if group and normalized["kind"] != "new":
+            raise ValidationError(_("Planting photos require a new planting."))
+        pairs.append((normalized, group, index))
+    # One planting may appear in at most one action per save.
+    claimed = set()
+    for normalized, _group, index in pairs:
+        for pk in _action_planting_ids(normalized):
+            if pk in claimed:
+                error = ValidationError(_("A planting can only be used in one action block."))
+                error.action_index = index
+                raise error
+            claimed.add(pk)
     if not body and not uploads:
         raise ValidationError(_("Write a note or add at least one photo."))
-    if not uploads and not planting_uploads:
+    if not uploads and not any(group for _action, group, _index in pairs):
         fingerprint = payload_fingerprint(
             date,
             body,
             (),
             links,
             title=title,
-            action=action_payload(action, ()),
             show_in_calendar=show_in_calendar,
+            **_action_receipt_keys([(action, ()) for action, _group, _index in pairs]),
         )
         return _write_entry(
             author=author,
@@ -202,19 +273,20 @@ def create_entry(
             body=body,
             show_in_calendar=show_in_calendar,
             links=links,
-            action=action,
+            actions=[action for action, _group, _index in pairs],
+            action_rows=[[] for _ in pairs],
             key=key,
             fingerprint=fingerprint,
             rows=(),
-            planting_rows=(),
         )
-    with (
-        media_operation(),
-        staged_uploads(uploads) as photos,
-        staged_uploads(planting_uploads) as planting_photos,
-    ):
+    with media_operation(), ExitStack() as stack:
+        photos = stack.enter_context(staged_uploads(uploads))
+        staged_groups = [
+            stack.enter_context(staged_uploads(group)) for _action, group, _index in pairs
+        ]
         if (
-            sum(photo.byte_count for photo in [*photos, *planting_photos])
+            sum(photo.byte_count for photo in photos)
+            + sum(photo.byte_count for group in staged_groups for photo in group)
             > settings.PHOTO_MAX_TOTAL_BYTES
         ):
             raise ValidationError(_("The selected photos exceed the total upload limit."))
@@ -224,8 +296,13 @@ def create_entry(
             photos,
             links,
             title=title,
-            action=action_payload(action, planting_photos),
             show_in_calendar=show_in_calendar,
+            **_action_receipt_keys(
+                [
+                    (action, group)
+                    for (action, _group, _index), group in zip(pairs, staged_groups, strict=True)
+                ]
+            ),
         )
         # Match retries before decoding against the receipt, not mutable entry fields.
         with transaction.atomic():
@@ -234,20 +311,21 @@ def create_entry(
             result = check_receipt(key, author.pk, fingerprint)
             if result:
                 return result
-        with published_uploads(photos) as rows, published_uploads(planting_photos) as planting_rows:
-            return _write_entry(
-                author=author,
-                date=date,
-                title=title,
-                body=body,
-                show_in_calendar=show_in_calendar,
-                links=links,
-                action=action,
-                key=key,
-                fingerprint=fingerprint,
-                rows=rows,
-                planting_rows=planting_rows,
-            )
+        rows = stack.enter_context(published_uploads(photos))
+        action_rows = [stack.enter_context(published_uploads(group)) for group in staged_groups]
+        return _write_entry(
+            author=author,
+            date=date,
+            title=title,
+            body=body,
+            show_in_calendar=show_in_calendar,
+            links=links,
+            actions=[action for action, _group, _index in pairs],
+            action_rows=action_rows,
+            key=key,
+            fingerprint=fingerprint,
+            rows=rows,
+        )
 
 
 LINK_FIELDS = {

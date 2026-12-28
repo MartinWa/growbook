@@ -1,7 +1,9 @@
+import copy
 import re
 from uuid import uuid4
 
 from django import forms
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -32,6 +34,24 @@ CALENDAR_HELP = _(
     "Planting events appear in the calendar automatically. "
     "Tick this to show an entry that has no planting event."
 )
+
+BLOCK_PREFIX_RE = re.compile(r"^block([1-9][0-9]*)-")
+
+
+def submitted_block_indexes(data, files=()):
+    """The indexes (n >= 1) of the additional action blocks a submission names.
+
+    Block 0 keeps the original field names, so a submission without any
+    ``block<n>-`` key is exactly one block: no-JS posts and old single-action
+    drafts keep working unchanged.
+    """
+    indexes = set()
+    for source in (data, files):
+        for key in source or ():
+            match = BLOCK_PREFIX_RE.match(key)
+            if match:
+                indexes.add(int(match.group(1)))
+    return sorted(indexes)
 
 
 class FirstEventForm(PlantingEventForm):
@@ -240,6 +260,56 @@ def _planting_option_label(paths):
     return label
 
 
+class CaptureActionBlock:
+    """One repeatable planting-action block of the capture form.
+
+    Block 0 keeps the original unprefixed field names; block n >= 1 prefixes every
+    field name with ``block<n>-``. Templates iterate ``CaptureForm.action_blocks``
+    and use each bound field's ``html_name`` for ``data-field-errors`` routing.
+    """
+
+    def __init__(
+        self, form, index, prefix, planting_form, event_form, first_event_form, cycle_form
+    ):
+        self.form = form
+        self.index = index
+        self.prefix = prefix
+        self.planting_form = planting_form
+        self.event_form = event_form
+        self.first_event_form = first_event_form
+        self.cycle_form = cycle_form
+        self.action_forms = {"new": planting_form, "event": event_form, "cycle": cycle_form}
+
+    @property
+    def action(self):
+        """The chosen action kind of this block ("" when none)."""
+        return self.form[self.prefix + "planting_action"].value() or ""
+
+    @property
+    def open(self):
+        return bool(self.action)
+
+    @property
+    def choice_fields(self):
+        """The block's action choice inputs, for templates rendering blocks in a loop."""
+        return [
+            self.form[self.prefix + name]
+            for name in ("planting_action", "action_planting", "action_plantings")
+        ]
+
+    @property
+    def selected_action_form(self):
+        return self.action_forms.get(self.action)
+
+    @property
+    def selected_action_forms(self):
+        """Every subform the chosen action validates, for the error summary."""
+        forms_ = [self.selected_action_form]
+        if self.action == "new":
+            forms_.append(self.first_event_form)
+        return [form for form in forms_ if form is not None]
+
+
 class CaptureForm(TaggedForm):
     # Event metadata the diary capture does not set; writers keep their own defaults.
     event_form_only_fields = (
@@ -337,9 +407,6 @@ class CaptureForm(TaggedForm):
         self.setup_tags()
         paths = area_paths(list(GrowingArea.objects.all()))
         planting_label = _planting_option_label(paths)
-        self.fields["action_planting"].label_from_instance = planting_label
-        self.fields["action_plantings"].label_from_instance = planting_label
-        self.fields["action_planting"].preserve_selection(self["action_planting"].value())
         data = self.data.copy() if self.is_bound else None
         raw_date = self["date"].value()
         try:
@@ -347,6 +414,13 @@ class CaptureForm(TaggedForm):
         except ValueError:
             observed = None
         observed = observed or timezone.localdate()
+        # Block 0 always exists; further blocks are built only when the submission names
+        # them, so an unbound form renders and costs exactly one block.
+        indexes = [0, *submitted_block_indexes(self.data, self.files)] if self.is_bound else [0]
+        self._too_many_blocks = len(indexes) > settings.DIARY_MAX_ACTION_BLOCKS
+        if self._too_many_blocks:
+            # Refuse loudly in clean() rather than silently dropping submitted blocks.
+            indexes = indexes[: settings.DIARY_MAX_ACTION_BLOCKS]
         if self.is_bound:
             try:
                 previous_default = parse_date(str(data.get("default_date", "")))
@@ -354,65 +428,95 @@ class CaptureForm(TaggedForm):
                 previous_default = None
             overridden = set(data.get("date_overrides", "").split(","))
             if previous_default is not None:
-                for name in (
-                    "planting-started_on",
-                    "planting-completed_on",
-                    "event-actual_date",
-                    "first_event-actual_date",
-                ):
-                    if name not in overridden and data.get(name) == previous_default.isoformat():
-                        data[name] = observed.isoformat()
-                if "planting-start_year" not in overridden and data.get(
-                    "planting-start_year"
-                ) == str(previous_default.year):
-                    data["planting-start_year"] = str(observed.year)
+                for index in indexes:
+                    prefix = f"block{index}-" if index else ""
+                    for name in (
+                        "planting-started_on",
+                        "planting-completed_on",
+                        "event-actual_date",
+                        "first_event-actual_date",
+                    ):
+                        key = prefix + name
+                        if key not in overridden and data.get(key) == previous_default.isoformat():
+                            data[key] = observed.isoformat()
+                    key = prefix + "planting-start_year"
+                    if key not in overridden and data.get(key) == str(previous_default.year):
+                        data[key] = str(observed.year)
                 data["default_date"] = observed.isoformat()
                 self.data = data
+        self.action_blocks = [
+            self._build_action_block(index, data, observed, planting_label) for index in indexes
+        ]
+        # Block 0 keeps today's attribute names for templates and the load-details branch.
+        block = self.action_blocks[0]
+        self.planting_form = block.planting_form
+        self.event_form = block.event_form
+        self.first_event_form = block.first_event_form
+        self.cycle_form = block.cycle_form
+        self.action_forms = block.action_forms
+        if quick:
+            self.fields["body"].widget.attrs["rows"] = 3
+
+    def _build_action_block(self, index, data, observed, planting_label):
+        """Build one action block; block 0 keeps the original unprefixed field names."""
+        prefix = f"block{index}-" if index else ""
+        if index:
+            # Additional blocks reuse block 0's choice fields under their own names.
+            for name in ("planting_action", "action_planting", "action_plantings"):
+                self.fields[prefix + name] = copy.deepcopy(self.base_fields[name])
+        for name in ("action_planting", "action_plantings"):
+            self.fields[prefix + name].label_from_instance = planting_label
+        self.fields[prefix + "action_planting"].preserve_selection(
+            self[prefix + "action_planting"].value()
+        )
         new_initial = {
             "status": "ongoing",
             "started_on": observed,
             "completed_on": observed,
             "start_year": observed.year,
         }
-        self.planting_form = PlantingForm(
+        planting_form = PlantingForm(
             data,
             self.files if self.is_bound else None,
-            prefix="planting",
+            prefix=prefix + "planting",
             initial=new_initial,
             use_required_attribute=False,
         )
         for name in ("submission_key", "expected_updated_at", "batch_planting"):
-            self.planting_form.fields.pop(name, None)
-        self.planting_form.fields["crop"].required = False
-        variety_attrs = self.planting_form.fields["variety"].widget.attrs
+            planting_form.fields.pop(name, None)
+        planting_form.fields["crop"].required = False
+        variety_attrs = planting_form.fields["variety"].widget.attrs
         variety_attrs["aria-describedby"] = " ".join(
             identifier
             for identifier in variety_attrs["aria-describedby"].split()
             if identifier != "variety-status"
         )
-        variety_field = self.planting_form.fields["variety"]
+        variety_field = planting_form.fields["variety"]
         variety_field.queryset = Variety.objects.filter(
             is_archived=False, crop__is_archived=False
         ).select_related("crop")
         # Bound planting forms cache crop-scoped choices; capture needs the full list.
         variety_field.choices = variety_field.iterator(variety_field)
         if self.is_bound:
-            variety_field.preserve_selection(self.data.get("planting-variety"))
-        self.event_form = PlantingEventForm(
-            data, prefix="event", initial={"actual_date": observed}, use_required_attribute=False
-        )
-        for name in self.event_form_only_fields:
-            self.event_form.fields.pop(name)
-        self.first_event_form = FirstEventForm(
+            variety_field.preserve_selection(self.data.get(prefix + "planting-variety"))
+        event_form = PlantingEventForm(
             data,
-            prefix="first_event",
+            prefix=prefix + "event",
             initial={"actual_date": observed},
             use_required_attribute=False,
         )
         for name in self.event_form_only_fields:
-            self.first_event_form.fields.pop(name)
+            event_form.fields.pop(name)
+        first_event_form = FirstEventForm(
+            data,
+            prefix=prefix + "first_event",
+            initial={"actual_date": observed},
+            use_required_attribute=False,
+        )
+        for name in self.event_form_only_fields:
+            first_event_form.fields.pop(name)
         try:
-            selected = int(self["action_planting"].value() or 0)
+            selected = int(self[prefix + "action_planting"].value() or 0)
         except TypeError, ValueError:
             selected = 0
         planting = Planting.objects.select_related("cycle").filter(pk=selected).first()
@@ -424,92 +528,128 @@ class CaptureForm(TaggedForm):
             "expected_updated_at": cycle.updated_at if cycle else None,
             "category_ids": list(cycle.categories.values_list("pk", flat=True)) if cycle else [],
         }
-        self.cycle_form = CycleEditForm(
-            data, prefix="cycle", cycle=cycle, initial=cycle_initial, use_required_attribute=False
+        cycle_form = CycleEditForm(
+            data,
+            prefix=prefix + "cycle",
+            cycle=cycle,
+            initial=cycle_initial,
+            use_required_attribute=False,
         )
-        self.cycle_form.fields.pop("submission_key")
-        self.action_forms = {
-            "new": self.planting_form,
-            "event": self.event_form,
-            "cycle": self.cycle_form,
-        }
+        cycle_form.fields.pop("submission_key")
+        block = CaptureActionBlock(
+            self, index, prefix, planting_form, event_form, first_event_form, cycle_form
+        )
         if self.is_bound:
             from django.forms.utils import ErrorDict
 
-            for name, subform in self.action_forms.items():
-                if name != self.data.get("planting_action"):
+            for name, subform in block.action_forms.items():
+                if name != self.data.get(prefix + "planting_action"):
                     subform._errors = ErrorDict()
-            if self.data.get("planting_action") != "new":
-                self.first_event_form._errors = ErrorDict()
-        if quick:
-            self.fields["body"].widget.attrs["rows"] = 3
+            if self.data.get(prefix + "planting_action") != "new":
+                first_event_form._errors = ErrorDict()
+        return block
 
     def clean(self):
         cleaned = super().clean()
-        action = cleaned.get("planting_action")
+        if self._too_many_blocks:
+            self.add_error(
+                None,
+                _("At most %(count)s planting actions fit in one save.")
+                % {"count": settings.DIARY_MAX_ACTION_BLOCKS},
+            )
+        cleaned["actions"] = []
         cleaned["action"] = None
+        cleaned["action_uploads"] = []
         cleaned["planting_uploads"] = []
-        if self.files.getlist("planting-photos") and action != "new":
-            self.add_error(None, _("Planting photos require a new planting."))
-        if action in self.action_forms:
-            selected_form = self.action_forms[action]
+        claimed = set()
+        for block in self.action_blocks:
+            prefix = block.prefix
+            action = cleaned.get(prefix + "planting_action")
+            if self.files.getlist(prefix + "planting-photos") and action != "new":
+                self.add_error(None, _("Planting photos require a new planting."))
+            if action not in block.action_forms:
+                continue
+            selected_form = block.action_forms[action]
             if not selected_form.is_valid():
                 self.add_error(None, _("Check the planting action fields."))
+                continue
+            if action == "cycle" and not cleaned.get(prefix + "action_planting"):
+                self.add_error(prefix + "action_planting", _("Choose a valid record."))
+                continue
+            if action == "event" and not self.selected_plantings(cleaned, prefix):
+                self.add_error(prefix + "action_plantings", _("Choose at least one planting."))
+                continue
+            if action == "new" and not block.first_event_form.is_valid():
+                self.add_error(None, _("Check the planting action fields."))
+                continue
+            uploads = []
+            if action == "new":
+                values = selected_form.cleaned_data.copy()
+                values.pop("generated_label")
+                uploads = values.pop("photos")
+                event = block.first_event_form.cleaned_data
+                event_values = {}
+                if event.get("kind"):
+                    event_values = {
+                        "event_kind": event["kind"],
+                        "event_planned_date": event.get("planned_date"),
+                        "event_actual_date": event.get("actual_date"),
+                        "event_note": event.get("note", ""),
+                    }
+                typed = NewPlantingAction(**values, **event_values)
+                plantings = ()
+            elif action == "event":
+                plantings = tuple(self.selected_plantings(cleaned, prefix))
+                typed = PlantingEventAction(
+                    plantings=plantings,
+                    **selected_form.cleaned_data,
+                )
             else:
-                if action == "cycle" and not cleaned.get("action_planting"):
-                    self.add_error("action_planting", _("Choose a valid record."))
-                elif action == "event" and not self.selected_plantings(cleaned):
-                    self.add_error("action_plantings", _("Choose at least one planting."))
-                elif action == "new" and not self.first_event_form.is_valid():
-                    self.add_error(None, _("Check the planting action fields."))
-                elif action == "new":
-                    values = selected_form.cleaned_data.copy()
-                    values.pop("generated_label")
-                    cleaned["planting_uploads"] = values.pop("photos")
-                    event = self.first_event_form.cleaned_data
-                    event_values = {}
-                    if event.get("kind"):
-                        event_values = {
-                            "event_kind": event["kind"],
-                            "event_planned_date": event.get("planned_date"),
-                            "event_actual_date": event.get("actual_date"),
-                            "event_note": event.get("note", ""),
-                        }
-                    cleaned["action"] = NewPlantingAction(**values, **event_values)
-                elif action == "event":
-                    cleaned["action"] = PlantingEventAction(
-                        plantings=tuple(self.selected_plantings(cleaned)),
-                        **selected_form.cleaned_data,
-                    )
-                else:
-                    evaluation_values = selected_form.evaluation_values()
-                    values = selected_form.cleaned_data.copy()
-                    # The status-control marker belongs to the calendar panel, not the diary.
-                    values.pop("status_control", None)
-                    cleaned["action"] = CycleStatusAction(
-                        planting=cleaned["action_planting"],
-                        **values,
-                        **evaluation_values,
-                    )
+                evaluation_values = selected_form.evaluation_values()
+                values = selected_form.cleaned_data.copy()
+                # The status-control marker belongs to the calendar panel, not the diary.
+                values.pop("status_control", None)
+                typed = CycleStatusAction(
+                    planting=cleaned[prefix + "action_planting"],
+                    **values,
+                    **evaluation_values,
+                )
+                plantings = (cleaned[prefix + "action_planting"],)
+            if any(pk in claimed for pk in plantings):
+                # One planting may appear in at most one action block per save.
+                field = prefix + ("action_plantings" if action == "event" else "action_planting")
+                self.add_error(field, _("A planting can only be used in one action block."))
+                continue
+            claimed.update(plantings)
+            cleaned["actions"].append(typed)
+            cleaned["action_uploads"].append(uploads)
+        if len(cleaned["actions"]) == 1:
+            # The single-action call shape keeps working for existing writers.
+            cleaned["action"] = cleaned["actions"][0]
+            cleaned["planting_uploads"] = cleaned["action_uploads"][0]
         if not cleaned.get("body") and not cleaned.get("camera") and not cleaned.get("library"):
             raise forms.ValidationError(_("Write a note or add at least one photo."))
         return cleaned
 
-    def selected_plantings(self, cleaned):
+    def selected_plantings(self, cleaned, prefix=""):
         """The planting ids an event action records, including a page rendered before it."""
-        chosen = [planting.pk for planting in cleaned.get("action_plantings") or ()]
-        if not chosen and cleaned.get("action_planting"):
+        chosen = [planting.pk for planting in cleaned.get(prefix + "action_plantings") or ()]
+        if not chosen and cleaned.get(prefix + "action_planting"):
             # A page loaded before one save could record several plantings submits this field.
-            chosen = [cleaned["action_planting"]]
+            chosen = [cleaned[prefix + "action_planting"]]
         return chosen
 
     def action_error(self, error):
         from core.forms import form_error
 
-        action = self.data.get("planting_action")
-        targets = [self.action_forms.get(action)]
+        index = getattr(error, "action_index", 0)
+        block = next(
+            (item for item in self.action_blocks if item.index == index), self.action_blocks[0]
+        )
+        action = self.data.get(block.prefix + "planting_action")
+        targets = [block.action_forms.get(action)]
         if action == "new":
-            targets.append(self.first_event_form)
+            targets.append(block.first_event_form)
         targets = [target for target in targets if target is not None]
         if targets and hasattr(error, "error_dict"):
             for field, errors in error.error_dict.items():
@@ -519,24 +659,26 @@ class CaptureForm(TaggedForm):
                     self.add_error(None, _("Check the planting action fields."))
                 else:
                     self.add_error(field if field in self.fields else None, errors)
+        elif hasattr(error, "action_index") and action in ("event", "cycle"):
+            # A failure raised while executing the block concerns the planting it chose,
+            # so name that block's choice field instead of the form-wide summary.
+            field = block.prefix + ("action_plantings" if action == "event" else "action_planting")
+            self.add_error(field, error)
         else:
             form_error(self, error)
 
     @property
     def selected_action_form(self):
-        return self.action_forms.get(self["planting_action"].value())
+        return self.action_blocks[0].selected_action_form
 
     @property
     def selected_action_forms(self):
         """Every subform the chosen action validates, for the error summary."""
-        forms_ = [self.selected_action_form]
-        if self["planting_action"].value() == "new":
-            forms_.append(self.first_event_form)
-        return [form for form in forms_ if form is not None]
+        return self.action_blocks[0].selected_action_forms
 
     @property
     def action_open(self):
-        return bool(self["planting_action"].value())
+        return self.action_blocks[0].open
 
 
 def _eligible(model, current_ids):

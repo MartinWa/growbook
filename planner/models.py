@@ -3,12 +3,14 @@
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from core.writes import ValidatedModel
+from garden.models import PlantingEvent
 
 
 class PlannedTask(ValidatedModel):
@@ -90,6 +92,15 @@ class TaskLink(ValidatedModel):
         blank=True,
         verbose_name=_("Planting event"),
     )
+    # The event type a tick records on a linked planting. Rows written before this
+    # field existed keep a null kind until the backfill migration gives them one.
+    event_kind = models.CharField(
+        _("Event type"),
+        max_length=30,
+        choices=PlantingEvent.Kind.choices,
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         ordering = ["id"]
@@ -161,7 +172,25 @@ class TaskLink(ValidatedModel):
                 condition=Q(event__isnull=False),
                 name="task_link_unique_event",
             ),
+            # An event kind belongs to a planting link. The constraint guards only the
+            # direction a new write could get wrong: rows written before the kind existed
+            # carry a null kind on their planting link until the backfill migration runs.
+            models.CheckConstraint(
+                condition=Q(event_kind__isnull=True) | Q(planting__isnull=False),
+                name="task_link_event_kind_on_planting",
+            ),
         ]
+
+    def clean(self):
+        super().clean()
+        if self.planting_id is not None and not self.event_kind:
+            raise ValidationError(
+                {"event_kind": _("Choose an event type for the linked plantings.")}
+            )
+        if self.planting_id is None and self.event_kind:
+            raise ValidationError(
+                {"event_kind": _("An event type can only be set on a planting link.")}
+            )
 
     @property
     def target(self):
