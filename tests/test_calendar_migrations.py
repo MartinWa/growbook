@@ -82,3 +82,55 @@ def test_the_event_link_migration_keeps_existing_task_links_and_accepts_a_tick()
             submission.objects.filter(kind="tick").update(kind="note")
     finally:
         MigrationExecutor(connection).migrate(latest)
+
+
+def test_the_event_kind_backfill_gives_legacy_planting_links_the_other_kind():
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    before = [("planner", "0004_tasklink_event_kind_and_more")]
+    try:
+        executor.migrate(before)
+        apps = executor.loader.project_state(before).apps
+        crop = apps.get_model("garden", "Crop").objects.create(
+            name="Synthetic tomato", name_key="synthetic tomato"
+        )
+        cycle_model = apps.get_model("garden", "PlantingCycle")
+        planting_model = apps.get_model("garden", "Planting")
+        task_model = apps.get_model("planner", "PlannedTask")
+        link_model = apps.get_model("planner", "TaskLink")
+
+        def planting(label):
+            # One cycle per planting: a cycle holds one variety-less member.
+            return planting_model.objects.create(
+                cycle=cycle_model.objects.create(), crop=crop, start_year=2026, label=label
+            )
+
+        legacy = task_model.objects.create(planned_date=date(2026, 5, 10), title="Legacy task")
+        legacy_link = link_model.objects.create(task=legacy, planting=planting("Legacy batch"))
+        kinded = task_model.objects.create(planned_date=date(2026, 5, 10), title="Kinded task")
+        kinded_link = link_model.objects.create(
+            task=kinded, planting=planting("Kinded batch"), event_kind="sowing"
+        )
+        plain = task_model.objects.create(planned_date=date(2026, 5, 10), title="Plain task")
+        plain_link = link_model.objects.create(task=plain, crop=crop)
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(latest)
+        apps = executor.loader.project_state(latest).apps
+        link_model = apps.get_model("planner", "TaskLink")
+        # A planting link written before the kind existed gets the unspecific kind.
+        assert link_model.objects.get(pk=legacy_link.pk).event_kind == "other"
+        # A link that already carries a kind and a link to another target are untouched.
+        assert link_model.objects.get(pk=kinded_link.pk).event_kind == "sowing"
+        assert link_model.objects.get(pk=plain_link.pk).event_kind is None
+
+        # The reverse clears the backfilled kind back to null, restoring the old shape.
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        apps = executor.loader.project_state(before).apps
+        link_model = apps.get_model("planner", "TaskLink")
+        assert link_model.objects.get(pk=legacy_link.pk).event_kind is None
+        assert link_model.objects.get(pk=kinded_link.pk).event_kind == "sowing"
+        assert link_model.objects.get(pk=plain_link.pk).event_kind is None
+    finally:
+        MigrationExecutor(connection).migrate(latest)

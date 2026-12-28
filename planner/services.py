@@ -108,8 +108,12 @@ def _fingerprint(kind, action, pk, expected_updated_at, values, links=None):
             "pk": pk,
             "expected_updated_at": expected_updated_at.isoformat() if expected_updated_at else None,
             "values": receipts.canonical(values),
-            # The link is part of what was saved, so a changed retry is a conflict.
-            "links": sorted(f"{field}:{pk}" for field, pk in (links or {})),
+            # The link is part of what was saved, so a changed retry is a conflict. A link
+            # without an event kind keeps the digest shape older receipts were stored with.
+            "links": sorted(
+                f"{field}:{pk}" + (f":{kind}" if kind else "")
+                for (field, pk), kind in (links or {}).items()
+            ),
         }
     )
 
@@ -131,32 +135,48 @@ def _receipt(key, actor, kind, fingerprint):
 
 
 def _normalize_links(links):
+    """Map each link to its ``(field, pk)`` key and the event kind it carries, if any.
+
+    A planting link may be a three-tuple ``("planting", pk, kind)``; a two-tuple or a
+    model instance carries no kind, which keeps receipts stored before event kinds
+    existed replayable. The kind is checked on write, not here, so a retried submission
+    still reaches its receipt.
+    """
     normalized = {}
     for target in links:
-        if isinstance(target, tuple) and len(target) == 2:
+        kind = None
+        if isinstance(target, tuple) and len(target) == 3:
+            field, target_pk, kind = target
+            kind = kind or None
+        elif isinstance(target, tuple) and len(target) == 2:
             field, target_pk = target
-            if not isinstance(field, str) or field not in LINK_MODELS:
-                raise ValidationError(_("Choose a valid record to link."))
         else:
             field = next(
                 (name for model, name in LINK_FIELDS.items() if isinstance(target, model)), None
             )
             target_pk = getattr(target, "pk", None)
-        if field is None:
+        if not isinstance(field, str) or field not in LINK_MODELS:
             raise ValidationError(_("Choose a valid record to link."))
+        if kind is not None:
+            if field != "planting":
+                raise ValidationError(_("Choose a valid record to link."))
+            if kind not in PlantingEvent.Kind.values:
+                raise ValidationError(_("Choose a valid event type."))
         key = (field, _positive_id(target_pk, _("Choose a valid record to link.")))
         if key in normalized:
             raise ValidationError(_("A record can only be linked once."))
-        normalized[key] = target
+        normalized[key] = kind
     return normalized
 
 
 def _resolve_links(links, previous_links=()):
     resolved = {}
-    for field, target_pk in links:
+    for (field, target_pk), kind in links.items():
         model = LINK_MODELS[field]
+        # A planting's cycle state is checked below, so read it with the planting.
+        records = model.objects.select_related("cycle") if field == "planting" else model.objects
         try:
-            target = model.objects.get(pk=target_pk)
+            target = records.get(pk=target_pk)
         except model.DoesNotExist as exc:
             raise ValidationError({"link": _("Choose a valid record.")}) from exc
         if (
@@ -165,7 +185,16 @@ def _resolve_links(links, previous_links=()):
             and (field, target_pk) not in previous_links
         ):
             raise ValidationError({"link": _("Choose an active record for a new link.")})
-        resolved[(field, target_pk)] = target
+        if (
+            field == "planting"
+            and target.cycle.status
+            not in (PlantingCycle.Status.PLANNED, PlantingCycle.Status.ONGOING)
+            and (field, target_pk) not in previous_links
+        ):
+            raise ValidationError(
+                {"plantings": _("Choose a planting on a planned or ongoing cycle.")}
+            )
+        resolved[(field, target_pk)] = (target, kind)
     return resolved
 
 
@@ -178,9 +207,17 @@ def _link_key(link):
 
 
 def _write_links(task, resolved):
+    """Replace the task's links with the resolved ones.
+
+    The form offers plantings only, so a save drops any area, crop, variety or event
+    link an older task carries; planting links are rewritten from the submission.
+    """
     task.links.all().delete()
-    for (field, _target_pk), target in resolved.items():
-        link = TaskLink(task=task, **{field: target})
+    for (field, _target_pk), (target, kind) in resolved.items():
+        values = {field: target}
+        if field == "planting":
+            values["event_kind"] = kind
+        link = TaskLink(task=task, **values)
         link.full_clean()
         link.save()
 
@@ -357,10 +394,12 @@ def _tick_event(actor, event, day, key, label):
 
 
 def _tick_planting(actor, planting, day, label):
-    """Start the planting's cycle at the completion day.
+    """Start the planting's cycle at the completion day, for a link without an event kind.
 
-    The cycle writer is receipt-free and expects its caller's transaction, and it starts
-    only a planned cycle, so a cycle that already started is reported, not raised.
+    Only rows written before event kinds existed reach this; every link the form writes
+    carries a kind and records an event instead. The cycle writer is receipt-free and
+    expects its caller's transaction, and it starts only a planned cycle, so a cycle that
+    already started is reported, not raised.
     """
     with transaction.atomic(), validated_write():
         _active_actor(actor)
@@ -382,6 +421,28 @@ def _tick_planting(actor, planting, day, label):
         label,
         written=True,
         message=_("%(label)s: cycle started on %(date)s.")
+        % {"label": label, "date": _day_text(day)},
+    )
+
+
+def _tick_planting_event(actor, link, day, key, label):
+    """Record the link's event type on its planting at the completion day.
+
+    The event writer keeps its own receipt under a key derived from this tick, so a
+    retried or resumed tick replays the event it already created instead of writing a
+    second one. Unlike the cycle start above, this write manages its own transaction.
+    """
+    garden_events.create_planting_event(
+        actor=actor,
+        planting=link.planting_id,
+        kind=link.event_kind,
+        actual_date=day,
+        submission_key=uuid5(key, f"planting-event-{link.planting_id}"),
+    )
+    return TickOutcome(
+        label,
+        written=True,
+        message=_("%(label)s: event recorded on %(date)s.")
         % {"label": label, "date": _day_text(day)},
     )
 
@@ -413,7 +474,11 @@ def _tick_link(*, actor, link, day, key, started_now, records_day, written):
                 )
             outcome = _tick_event(actor, link.event, day, key, label)
         elif link.planting_id is not None:
-            outcome = _tick_planting(actor, link.planting, day, label)
+            if link.event_kind:
+                outcome = _tick_planting_event(actor, link, day, key, label)
+            else:
+                # A link written before event kinds existed still starts the cycle.
+                outcome = _tick_planting(actor, link.planting, day, label)
         else:
             return TickOutcome(
                 label,
@@ -534,8 +599,10 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
             submission_key=uuid5(key, "task"),
             expected_updated_at=version,
         )
-    # Only a planting this task links can record this completion. A cycle reached through an
-    # event alone says nothing about the day, so that event is dated here instead of skipped.
+    # A link that carries an event kind records its own event and never touches the
+    # cycle; only a link written before event kinds existed starts one, and only that
+    # start can answer an event link. A cycle reached through an event alone says
+    # nothing about the day, so that event is dated here instead of skipped.
     started_now, records_day, written, outcomes = set(), set(), [], {}
     # Cycles first: an event is answered by a cycle only after that cycle's start is known.
     for link in sorted(links, key=lambda link: link.event_id is not None):
@@ -551,7 +618,7 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
         outcomes[link.pk] = outcome
         if outcome.written:
             written.append(outcome.label)
-        if link.planting_id is not None:
+        if link.planting_id is not None and not link.event_kind:
             # Read the cycle again: a concurrent tick may have started it between this
             # request's own attempt and now, and that start is what records this day.
             cycle = PlantingCycle.objects.get(pk=link.planting.cycle_id)

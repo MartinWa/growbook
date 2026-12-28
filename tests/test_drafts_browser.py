@@ -86,7 +86,10 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     page, live_server, user, editing, attempted
 ):
     def seed():
-        area = create_area(actor=user, name="Synthetic task area").record
+        crop = create_crop(actor=user, name="Synthetic task crop").record
+        planting = create_planting(
+            actor=user, crop=crop, start_year=2026, label="Synthetic task planting"
+        ).record
         task = (
             planner_services.create_task(
                 actor=user,
@@ -97,10 +100,11 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
             if editing
             else None
         )
-        return area, task
+        return planting, task
 
-    area, task = database(seed)
+    planting, task = database(seed)
     path = f"/calendar/tasks/{task.pk}/edit/" if editing else "/calendar/2026/5/tasks/new/"
+    box = f'input[name="plantings"][value="planting-{planting.pk}"]'
     page.goto(live_server.url + path)
     ready(page)
     page.on("dialog", lambda dialog: dialog.accept())
@@ -108,7 +112,8 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     page.locator("#id_planned_date").fill(planned_date)
     page.locator("#id_title").fill("Synthetic recovered task")
     page.locator("#id_note").fill(WRITING)
-    page.locator("#id_link").select_option(f"area-{area.pk}")
+    page.locator(box).check()
+    page.locator("#id_event_kind").select_option("sowing")
     key = token(page)
     version = page.locator('[name="expected_updated_at"]').input_value()
     if attempted:
@@ -124,13 +129,14 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     expect(page.locator("#id_title")).to_have_value("Synthetic recovered task")
     expect(page.locator("#id_note")).to_have_value(WRITING)
     expect(page.locator("#id_planned_date")).to_have_value(planned_date)
-    expect(page.locator("#id_link")).to_have_value(f"area-{area.pk}")
+    expect(page.locator(box)).to_be_checked()
+    expect(page.locator("#id_event_kind")).to_have_value("sowing")
     assert token(page) == key
     assert page.locator('[name="expected_updated_at"]').input_value() == version
     page.reload()
     ready(page)
     expect(page.locator("#id_note")).to_have_value(WRITING)
-    expect(page.locator("#id_link")).to_have_value(f"area-{area.pk}")
+    expect(page.locator(box)).to_be_checked()
     assert token(page) == key
     page.locator("#id_planned_date").fill("2026-05-14")
     page.locator('#task-form button[type="submit"]').click()
@@ -141,7 +147,8 @@ def test_task_writing_links_and_receipts_survive_language_reload_and_clear_after
     if editing:
         assert saved.pk == task.pk
     assert saved.note.replace("\r\n", "\n") == WRITING
-    assert database(lambda: saved.links.get().area_id) == area.pk
+    link = database(lambda: saved.links.get())
+    assert (link.planting_id, link.event_kind) == (planting.pk, "sowing")
     page.goto(live_server.url + path)
     ready(page)
     expect(page.locator("[data-draft-notice]")).to_be_hidden()

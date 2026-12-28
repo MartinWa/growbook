@@ -55,6 +55,9 @@ msgstr ""
 msgid "Observation photo"
 msgstr "Bild till observation"
 
+msgid "Photo from a linked record"
+msgstr "Bild från länkad post"
+
 msgid "Diary pages"
 msgstr "Sidor i dagboken"
 
@@ -1212,6 +1215,9 @@ msgstr "(obligatoriskt)"
 
 msgid "(optional)"
 msgstr "(valfritt)"
+
+msgid "(required when plantings are linked)"
+msgstr "(obligatoriskt när odlingar är länkade)"
 
 msgid "Use the date of the observation."
 msgstr "Ange datumet för observationen."
@@ -2902,3 +2908,40 @@ msgstr "Registrerat före detta: %(links)s."
 msgid "Planned planting events"
 msgstr "Planerade odlingshändelser"
 
+
+msgid "Planting out"
+msgstr "Plantering på odlingsplatsen"
+
+msgid "Choose an event type for the linked plantings."
+msgstr "Välj en händelsetyp för de länkade odlingarna."
+
+msgid "An event type can only be set on a planting link."
+msgstr "En händelsetyp kan bara anges för en länkad odling."
+
+msgid "Choose a valid event type."
+msgstr "Välj en giltig händelsetyp."
+
+msgid "Choose a planting on a planned or ongoing cycle."
+msgstr "Välj en odling i en planerad eller pågående odlingscykel."
+
+msgid "%(label)s: event recorded on %(date)s."
+msgstr "%(label)s: händelsen registrerad %(date)s."
+
+msgid "Choose several plantings by selecting them together."
+msgstr "Välj flera odlingar genom att markera dem tillsammans."
+
+msgid "Ticking the task records this event on each linked planting."
+msgstr "När uppgiften bockas av registreras händelsen på varje länkad odling."
+
+msgid "Filter plantings"
+msgstr "Filtrera odlingar"
+
+msgid "No plantings match your filter."
+msgstr "Inga odlingar matchar filtret."
+
+msgid ""
+"A tick is final: it completes the task and records the chosen event on each linked "
+"planting. Reopening the task clears its completion day only."
+msgstr ""
+"En bockning är slutgiltig: den slutför uppgiften och registrerar den valda händelsen "
+"på varje länkad odling. Om du återöppnar uppgiften rensas bara dagen då den blev klar."

@@ -157,6 +157,27 @@ def test_today_is_marked_with_aria_current(client, user):
     assert 'aria-current="date"' in response.text
 
 
+def test_in_month_day_cells_have_a_new_task_url_for_their_date(client, user):
+    client.force_login(user)
+    response = client.get(month_url())
+    assert response.status_code == 200
+    cells = re.findall(r'<td class="calendar-day[^"]*"[^>]*>', response.text)
+    assert cells
+    new_task_url = reverse("planner:task-new", args=[2026, 5])
+    outside_cells = 0
+    for cell in cells:
+        day = re.search(r'data-date="([^"]+)"', cell)
+        url = re.search(r'data-new-task-url="([^"]+)"', cell)
+        assert day is not None
+        if re.search(r'class="calendar-day[^"]*\bis-outside\b', cell):
+            outside_cells += 1
+            assert url is None
+            continue
+        assert url is not None
+        assert unescape(url.group(1)) == f"{new_task_url}?date={day.group(1)}"
+    assert outside_cells
+
+
 def test_year_range_and_invalid_months_are_not_found(client, user):
     client.force_login(user)
     first_year, last_year = year_range()
@@ -296,7 +317,7 @@ def test_the_month_page_needs_no_per_item_queries(client, user, garden, django_a
         actor=user,
         planned_date=date(2026, 5, 14),
         title="Synthetic planned work",
-        links=(("planting", garden.planting.pk),),
+        links=(("planting", garden.planting.pk, "sowing"),),
     ).task
     create_task(
         actor=user,
@@ -331,7 +352,7 @@ def test_divergent_event_date_wins_on_the_page(client, user, garden):
     assert days.count("2026-05-09") == 1
     assert days.count("2026-05-12") == 1
     cell = re.search(
-        r'<td class="calendar-day[^"]*" data-date="2026-05-12">(.*?)</td>', response.text, re.S
+        r'<td class="calendar-day[^"]*"[^>]*data-date="2026-05-12">(.*?)</td>', response.text, re.S
     )
     assert f"item=entry-{entry.pk}" in cell.group(1)
     panel = client.get(f"{month_url()}?item=entry-{entry.pk}")

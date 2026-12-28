@@ -306,7 +306,15 @@ class PlantingWriteSerializer(serializers.Serializer):
 class EventWriteSerializer(serializers.Serializer):
     planting = serializers.IntegerField()
     kind = serializers.ChoiceField(
-        choices=["sowing", "transplant", "replanting", "harvest_start", "harvest_end", "other"]
+        choices=[
+            "sowing",
+            "transplant",
+            "replanting",
+            "planting_out",
+            "harvest_start",
+            "harvest_end",
+            "other",
+        ]
     )
     planned_date = serializers.DateField(required=False, allow_null=True)
     actual_date = serializers.DateField(required=False, allow_null=True)

@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from core import receipts
 from diary.services import create_entry
-from garden.models import PlantingEvent
+from garden.models import PlantingCycle, PlantingEvent
 from garden.services import (
     create_area,
     create_crop,
@@ -21,6 +21,7 @@ from garden.services import (
     create_planting_event,
     create_variety,
     edit_planting_event,
+    transition_cycle,
 )
 from planner import services
 from planner.models import PlannedTask
@@ -142,12 +143,49 @@ def test_a_previous_year_item_prefills_the_new_task_form(client, user, garden):
     assert response.status_code == 200
     assert b'value="2026-05-04"' in response.content
     assert b"Synthetic batch" in response.content
+    form = response.context["form"]
+    assert form["plantings"].value() == [f"planting-{garden.planting.pk}"]
+    assert form.initial["event_kind"] == "sowing"
 
 
-@pytest.mark.parametrize("kind", ["area", "crop", "variety", "planting"])
-def test_copying_an_observations_single_link_keeps_the_task_in_its_filter(
-    client, user, garden, kind
-):
+def test_copying_an_observations_planting_link_preselects_the_picker(client, user, garden):
+    entry = create_entry(
+        author=user,
+        date=date(2025, 5, 4),
+        title="Synthetic linked observation",
+        body="Synthetic work to repeat",
+        uploads=(),
+        submission_key=uuid4(),
+        show_in_calendar=True,
+        links=(garden.planting,),
+    ).entry
+    client.force_login(user)
+    url = reverse("planner:task-new", args=[2026, 5])
+    page = client.get(url, {"from": f"entry-{entry.pk}"})
+    assert page.status_code == 200
+    form = page.context["form"]
+    assert form["plantings"].value() == [f"planting-{garden.planting.pk}"]
+    assert form.initial["planned_date"] == date(2026, 5, 4)
+    response = client.post(
+        url,
+        task_payload(
+            planned_date="2026-05-04",
+            title=form["title"].value(),
+            note=form["note"].value(),
+            plantings=form["plantings"].value(),
+            event_kind="sowing",
+        ),
+    )
+    assert response.status_code == 302
+    task = PlannedTask.objects.get()
+    link = task.links.get()
+    assert (link.planting_id, link.event_kind) == (garden.planting.pk, "sowing")
+    assert [item.task.pk for item in month_items(2026, 5, planting=garden.planting)] == [task.pk]
+
+
+@pytest.mark.parametrize("kind", ["area", "crop", "variety"])
+def test_copying_an_observations_register_link_leaves_the_task_unlinked(client, user, garden, kind):
+    """Area, crop and variety links have no counterpart in the planting picker."""
     target = (
         create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
         if kind == "variety"
@@ -164,25 +202,9 @@ def test_copying_an_observations_single_link_keeps_the_task_in_its_filter(
         links=(target,),
     ).entry
     client.force_login(user)
-    url = reverse("planner:task-new", args=[2026, 5])
-    page = client.get(url, {"from": f"entry-{entry.pk}"})
+    page = client.get(reverse("planner:task-new", args=[2026, 5]), {"from": f"entry-{entry.pk}"})
     assert page.status_code == 200
-    form = page.context["form"]
-    assert form["link"].value() == [f"{kind}-{target.pk}"]
-    assert form.initial["planned_date"] == date(2026, 5, 4)
-    response = client.post(
-        url,
-        task_payload(
-            planned_date="2026-05-04",
-            title=form["title"].value(),
-            note=form["note"].value(),
-            link=form["link"].value(),
-        ),
-    )
-    assert response.status_code == 302
-    task = PlannedTask.objects.get()
-    assert getattr(task.links.get(), f"{kind}_id") == target.pk
-    assert [item.task.pk for item in month_items(2026, 5, **{kind: target})] == [task.pk]
+    assert not page.context["form"]["plantings"].value()
 
 
 def test_copying_an_observation_with_several_non_planting_tags_does_not_guess_a_link(
@@ -200,7 +222,7 @@ def test_copying_an_observation_with_several_non_planting_tags_does_not_guess_a_
     client.force_login(user)
     page = client.get(reverse("planner:task-new", args=[2026, 5]), {"from": f"entry-{entry.pk}"})
     assert page.status_code == 200
-    assert not page.context["form"]["link"].value()
+    assert not page.context["form"]["plantings"].value()
 
 
 def test_an_unknown_previous_year_item_is_not_found(client, user):
@@ -353,39 +375,55 @@ def test_an_inactive_account_cannot_write(client, user):
     assert task.completed_on is None
 
 
-def test_the_edit_form_preselects_the_current_link(client, user, garden):
+def test_the_edit_form_preselects_the_linked_planting_and_its_kind(client, user, garden):
     task = services.create_task(
         actor=user,
         planned_date=date(2026, 5, 10),
         title="Synthetic task",
-        links=(garden.planting,),
+        links=(("planting", garden.planting.pk, "planting_out"),),
     ).task
     client.force_login(user)
     page = client.get(reverse("planner:task-edit", args=[task.pk]))
     assert page.status_code == 200
-    assert f'value="planting-{garden.planting.pk}" selected'.encode() in page.content
+    content = page.content.decode()
+    assert re.search(rf'<input[^>]*value="planting-{garden.planting.pk}"[^>]*checked', content)
+    assert '<option value="planting_out" selected>' in content
 
 
-def test_a_retry_survives_archiving_the_linked_record(client, user, garden):
-    from garden.services import archive_area
-
+def test_a_retry_survives_the_linked_cycle_completing(client, user, garden):
     client.force_login(user)
     payload = {
         "submission_key": str(uuid4()),
         "planned_date": "2026-05-12",
         "title": "Synthetic task",
         "note": "",
-        "link": f"area-{garden.area.pk}",
+        "plantings": [f"planting-{garden.planting.pk}"],
+        "event_kind": "sowing",
     }
     url = reverse("planner:task-new", args=[2026, 5])
     first = client.post(url, payload)
     assert first.status_code == 302
-    archive_area(actor=user, pk=garden.area.pk)
+    # The cycle completes after the first save; the retry must still reach its receipt.
+    cycle = PlantingCycle.objects.get(pk=garden.planting.cycle_id)
+    started = transition_cycle(
+        actor=user,
+        pk=cycle.pk,
+        action="start",
+        date=date(2026, 5, 1),
+        expected_updated_at=cycle.updated_at,
+    ).record
+    transition_cycle(
+        actor=user,
+        pk=cycle.pk,
+        action="complete",
+        date=date(2026, 5, 20),
+        expected_updated_at=started.updated_at,
+    )
     retry = client.post(url, payload)
     assert retry.status_code == 302
     assert retry["Location"] == first["Location"]
     assert PlannedTask.objects.count() == 1
-    assert PlannedTask.objects.get().links.get().area_id == garden.area.pk
+    assert PlannedTask.objects.get().links.get().planting_id == garden.planting.pk
 
 
 @pytest.mark.parametrize(
@@ -412,7 +450,17 @@ def test_a_malformed_link_address_is_unprocessable_not_a_server_error(client, us
     client.force_login(user)
     response = client.post(
         reverse("planner:task-new", args=[2026, 5]),
-        task_payload(link="area-²"),
+        task_payload(plantings=["planting-²"], event_kind="sowing"),
+    )
+    assert response.status_code == 422
+    assert PlannedTask.objects.count() == 0
+
+
+def test_a_non_planting_address_is_refused_by_the_picker(client, user, garden):
+    client.force_login(user)
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(plantings=[f"area-{garden.area.pk}"], event_kind="sowing"),
     )
     assert response.status_code == 422
     assert PlannedTask.objects.count() == 0
@@ -424,49 +472,154 @@ def todo_panel(response):
     return re.search(pattern, response.text, re.S).group(1)
 
 
-def test_a_task_saves_several_links_from_one_submit(client, user, garden):
-    event = create_planting_event(
-        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+def test_a_task_saves_several_plantings_with_one_event_kind(client, user, garden):
+    other = create_planting(
+        actor=user, crop=garden.crop, start_year=2026, label="Synthetic second batch"
     ).record
     client.force_login(user)
     response = client.post(
         reverse("planner:task-new", args=[2026, 5]),
         task_payload(
-            link=[
-                f"area-{garden.area.pk}",
-                f"planting-{garden.planting.pk}",
-                f"event-{event.pk}",
-            ]
+            plantings=[f"planting-{garden.planting.pk}", f"planting-{other.pk}"],
+            event_kind="sowing",
         ),
     )
     assert response.status_code == 302
     task = PlannedTask.objects.get()
-    assert task.links.count() == 3
-    assert set(task.links.values_list("event_id", flat=True)) == {None, event.pk}
+    assert task.links.count() == 2
+    assert set(task.links.values_list("planting_id", flat=True)) == {
+        garden.planting.pk,
+        other.pk,
+    }
+    assert set(task.links.values_list("event_kind", flat=True)) == {"sowing"}
 
 
-def test_the_task_form_offers_an_outstanding_event_and_keeps_a_dated_one_selectable(
-    client, user, garden
-):
-    outstanding = create_planting_event(
-        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
+def test_a_task_with_plantings_needs_an_event_kind(client, user, garden):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(plantings=[f"planting-{garden.planting.pk}"]),
+    )
+    assert response.status_code == 422
+    assert b"Choose an event type for the linked plantings." in response.content
+    assert not PlannedTask.objects.exists()
+
+
+def test_the_task_form_offers_only_plantings_on_open_cycles(client, user, garden):
+    finished = create_planting(
+        actor=user,
+        crop=garden.crop,
+        start_year=2025,
+        label="Synthetic finished batch",
+        status=PlantingCycle.Status.COMPLETED,
+        started_on=date(2025, 5, 1),
+        completed_on=date(2025, 9, 30),
     ).record
-    dated = create_planting_event(
-        actor=user, planting=garden.planting, kind="harvest_start", actual_date=date(2026, 5, 3)
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    new = client.get(reverse("planner:task-new", args=[2026, 5])).content.decode()
+    assert f'value="planting-{garden.planting.pk}"' in new
+    assert f'value="planting-{finished.pk}"' not in new
+    # The search field and the event-type selector are separate from the checkbox list.
+    assert "data-planting-search" in new
+    assert 'name="event_kind"' in new
+    # The event type is required only when plantings are linked, and its marker says so
+    # rather than calling the field optional.
+    assert "(required when plantings are linked)" in new
+    assert "Ticking the task records this event on each linked planting." in new
+
+
+def test_a_planting_on_a_finished_cycle_is_refused(client, user, garden):
+    finished = create_planting(
+        actor=user,
+        crop=garden.crop,
+        start_year=2025,
+        status=PlantingCycle.Status.COMPLETED,
+        started_on=date(2025, 5, 1),
+        completed_on=date(2025, 9, 30),
+    ).record
+    client.force_login(user)
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(plantings=[f"planting-{finished.pk}"], event_kind="sowing"),
+    )
+    assert response.status_code == 422
+    assert not PlannedTask.objects.exists()
+
+
+def test_the_edit_form_keeps_a_linked_planting_whose_cycle_finished(client, user, garden):
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic task",
+        links=(("planting", garden.planting.pk, "sowing"),),
+    ).task
+    cycle = PlantingCycle.objects.get(pk=garden.planting.cycle_id)
+    started = transition_cycle(
+        actor=user,
+        pk=cycle.pk,
+        action="start",
+        date=date(2026, 5, 1),
+        expected_updated_at=cycle.updated_at,
+    ).record
+    transition_cycle(
+        actor=user,
+        pk=cycle.pk,
+        action="complete",
+        date=date(2026, 5, 20),
+        expected_updated_at=started.updated_at,
+    )
+    client.force_login(user)
+    url = reverse("planner:task-edit", args=[task.pk])
+    # The finished cycle keeps its linked planting selectable, so editing never drops it.
+    edit = client.get(url).content.decode()
+    assert re.search(rf'<input[^>]*value="planting-{garden.planting.pk}"[^>]*checked', edit)
+    response = client.post(
+        url,
+        task_payload(
+            planned_date="2026-05-10",
+            plantings=[f"planting-{garden.planting.pk}"],
+            event_kind="sowing",
+            expected_updated_at=task.updated_at.isoformat(),
+        ),
+    )
+    assert response.status_code == 302
+    link = PlannedTask.objects.get(pk=task.pk).links.get()
+    assert (link.planting_id, link.event_kind) == (garden.planting.pk, "sowing")
+
+
+def test_editing_a_task_drops_its_register_links_and_keeps_planting_links(client, user, garden):
+    event = create_planting_event(
+        actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
     ).record
     task = services.create_task(
         actor=user,
         planned_date=date(2026, 5, 10),
         title="Synthetic task",
-        links=(("event", dated.pk),),
+        links=(
+            ("area", garden.area.pk),
+            ("planting", garden.planting.pk, "sowing"),
+            ("event", event.pk),
+        ),
     ).task
     client.force_login(user)
-    new = client.get(reverse("planner:task-new", args=[2026, 5]))
-    assert f'value="event-{outstanding.pk}"' in new.content.decode()
-    assert f'value="event-{dated.pk}"' not in new.content.decode()
-    # The task's own dated link stays in the picker, so saving the form keeps it.
-    edit = client.get(reverse("planner:task-edit", args=[task.pk]))
-    assert f'value="event-{dated.pk}" selected' in edit.content.decode()
+    response = client.post(
+        reverse("planner:task-edit", args=[task.pk]),
+        task_payload(
+            planned_date="2026-05-10",
+            plantings=[f"planting-{garden.planting.pk}"],
+            event_kind="sowing",
+            expected_updated_at=task.updated_at.isoformat(),
+        ),
+    )
+    assert response.status_code == 302
+    # The form no longer offers area or event links, so the save drops them; the
+    # planting link the picker carried is kept.
+    links = list(PlannedTask.objects.get(pk=task.pk).links.all())
+    assert [(link.planting_id, link.event_kind) for link in links] == [
+        (garden.planting.pk, "sowing")
+    ]
 
 
 def test_the_to_do_panel_lists_planned_work_with_a_tick(client, user, garden):
@@ -477,7 +630,7 @@ def test_the_to_do_panel_lists_planned_work_with_a_tick(client, user, garden):
         actor=user,
         planned_date=date(2026, 5, 10),
         title="Synthetic planned work",
-        links=(("planting", garden.planting.pk), ("event", event.pk)),
+        links=(("planting", garden.planting.pk, "sowing"), ("event", event.pk)),
     ).task
     done = services.create_task(
         actor=user, planned_date=date(2026, 5, 11), title="Synthetic finished work"
@@ -499,8 +652,9 @@ def test_the_to_do_panel_lists_planned_work_with_a_tick(client, user, garden):
     assert "Synthetic finished work" not in panel
     assert reverse("planner:task-complete", args=[planned.pk]) in panel
     assert 'name="expected_updated_at"' in panel
-    # Several links are named one by one rather than collapsed into a count.
-    assert "Synthetic batch" in panel
+    # Several links are named one by one rather than collapsed into a count, and a
+    # planting link names the event type a tick records on it.
+    assert "Sowing · Synthetic batch" in panel
     assert "Sowing · May 12, 2026" in panel
     # The tick is final, and the panel says so beside its list.
     assert "A tick is final" in panel
@@ -513,7 +667,7 @@ def test_the_to_do_panel_ignores_filters_and_stays_out_of_the_way(client, user, 
         actor=user,
         planned_date=date(2026, 5, 10),
         title="Synthetic filtered work",
-        links=(("planting", planting.pk),),
+        links=(("planting", planting.pk, "sowing"),),
     ).task
     client.force_login(user)
     page = client.get(f"{reverse('planner:month', args=[2026, 5])}?area={garden.area.pk}")
@@ -559,7 +713,7 @@ def test_a_tick_from_the_to_do_panel_writes_the_linked_record(client, user, gard
     assert "event dated" in page.text
 
 
-def test_the_tick_reports_a_link_that_was_left_alone(client, user, garden):
+def test_the_tick_reports_each_linked_record_it_wrote(client, user, garden):
     event = create_planting_event(
         actor=user, planting=garden.planting, kind="sowing", planned_date=date(2026, 5, 12)
     ).record
@@ -567,7 +721,7 @@ def test_the_tick_reports_a_link_that_was_left_alone(client, user, garden):
         actor=user,
         planned_date=date(2026, 5, 10),
         title="Synthetic ticked work",
-        links=(("planting", garden.planting.pk), ("event", event.pk)),
+        links=(("planting", garden.planting.pk, "transplant"), ("event", event.pk)),
     ).task
     client.force_login(user)
     client.cookies["django_language"] = "en"
@@ -581,11 +735,12 @@ def test_the_tick_reports_a_link_that_was_left_alone(client, user, garden):
     )
     assert response.status_code == 302
     page = client.get(response.url)
-    assert "cycle started on" in page.text
-    assert "left as it is" in page.text
+    # The planting link records its chosen event; the event link is dated as before.
+    assert "event recorded on" in page.text
+    assert "event dated" in page.text
 
 
-def test_copying_a_previous_year_task_keeps_only_an_outstanding_event(client, user, garden):
+def test_copying_a_previous_year_task_maps_its_links_onto_the_picker(client, user, garden):
     recorded = create_planting_event(
         actor=user, planting=garden.planting, kind="sowing", actual_date=date(2025, 5, 4)
     ).record
@@ -593,18 +748,40 @@ def test_copying_a_previous_year_task_keeps_only_an_outstanding_event(client, us
         actor=user, planting=garden.planting, kind="transplant", planned_date=date(2025, 5, 6)
     ).record
     client.force_login(user)
-    for event, expected in ((recorded, []), (outstanding, [f"event-{outstanding.pk}"])):
-        task = services.create_task(
-            actor=user,
-            planned_date=date(2025, 5, 4),
-            title="Synthetic copying",
-            links=(("event", event.pk),),
-        ).task
-        page = client.get(reverse("planner:task-new", args=[2026, 5]), {"from": f"task-{task.pk}"})
-        assert page.status_code == 200
-        # A recorded event belongs to the year that recorded it; an outstanding one is still
-        # the work the copy is for.
-        assert (page.context["form"]["link"].value() or []) == expected
+    url = reverse("planner:task-new", args=[2026, 5])
+
+    # A recorded event belongs to the year that recorded it, so the copy carries no link.
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2025, 5, 4),
+        title="Synthetic copying",
+        links=(("event", recorded.pk),),
+    ).task
+    page = client.get(url, {"from": f"task-{task.pk}"})
+    assert page.status_code == 200
+    assert not page.context["form"]["plantings"].value()
+
+    # An outstanding event maps onto its planting with the event's kind.
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2025, 5, 4),
+        title="Synthetic copying",
+        links=(("event", outstanding.pk),),
+    ).task
+    page = client.get(url, {"from": f"task-{task.pk}"})
+    assert page.context["form"]["plantings"].value() == [f"planting-{garden.planting.pk}"]
+    assert page.context["form"].initial["event_kind"] == "transplant"
+
+    # A planting link keeps its planting and its own kind.
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2025, 5, 4),
+        title="Synthetic copying",
+        links=(("planting", garden.planting.pk, "planting_out"),),
+    ).task
+    page = client.get(url, {"from": f"task-{task.pk}"})
+    assert page.context["form"]["plantings"].value() == [f"planting-{garden.planting.pk}"]
+    assert page.context["form"].initial["event_kind"] == "planting_out"
 
 
 def test_a_tick_that_stops_partway_is_finished_with_the_day_it_began(

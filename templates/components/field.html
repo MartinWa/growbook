@@ -7,6 +7,24 @@
   {{ field }}
   <div class="field-errors" id="{{ field.auto_id }}_errors" data-form-field-errors="{{ field.html_name }}">{{ field.errors }}</div>
 </fieldset>
+{% elif field.name == 'plantings' %}
+<fieldset class="field planting-picker" id="{{ field.auto_id }}_group" tabindex="-1" data-field-name="{{ field.name }}" data-planting-picker data-planting-remove="{% translate 'Remove' %}" aria-describedby="{{ field.auto_id }}_errors">
+  <legend>{{ field.label }} <span class="field-requirement">{% if field.field.required %}{% translate '(required)' %}{% else %}{% translate '(optional)' %}{% endif %}</span></legend>
+  <input type="search" data-planting-search hidden aria-label="{% translate 'Filter plantings' %}">
+  {{ field }}
+  <p class="field-help" data-planting-no-results hidden>{% translate 'No plantings match your filter.' %}</p>
+  <ul class="planting-picker-chips" data-planting-chips hidden></ul>
+  {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="field-help">{{ field.help_text }}</p>{% endif %}
+  <div class="field-errors" id="{{ field.auto_id }}_errors" data-form-field-errors="{{ field.html_name }}">{{ field.errors }}</div>
+</fieldset>
+{% elif field.name == 'event_kind' %}
+{# The event type is required only when plantings are linked, so its marker says so. #}
+<div class="field" data-field-name="{{ field.name }}">
+  <label for="{{ field.id_for_label }}">{{ field.label }} <span class="field-requirement">{% if field.field.required %}{% translate '(required)' %}{% else %}{% translate '(required when plantings are linked)' %}{% endif %}</span></label>
+  {{ field }}
+  {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="field-help">{{ field.help_text }}</p>{% endif %}
+  <div class="field-errors" id="{{ field.auto_id }}_errors" data-form-field-errors="{{ field.html_name }}">{{ field.errors }}</div>
+</div>
 {% else %}
 <div class="field" data-field-name="{{ field.name }}">
   <label for="{{ field.id_for_label }}">{{ field.label }} <span class="field-requirement">{% if field.field.required %}{% translate '(required)' %}{% else %}{% translate '(optional)' %}{% endif %}</span></label>

@@ -5,13 +5,12 @@ from uuid import uuid4
 from django import forms
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 
 from core.forms import AreaPathChoiceField, VersionField, describe_fields
 from diary.forms import PlantingFilterField
 from garden.forms import clean_record_id
-from garden.models import Crop, GrowingArea, Planting, PlantingEvent, Variety
+from garden.models import Crop, GrowingArea, Planting, PlantingCycle, PlantingEvent, Variety
 from garden.queries import area_paths
 
 TYPE_CHOICES = (
@@ -20,85 +19,65 @@ TYPE_CHOICES = (
     ("task", _("Planned tasks")),
 )
 
-LINK_GROUPS = (
-    ("area", _("Growing areas")),
-    ("crop", _("Crops")),
-    ("variety", _("Varieties")),
-    ("planting", _("Plantings")),
-    ("event", _("Planned planting events")),
-)
-
-
-def link_choices(current=()):
-    """Grouped optional link targets, keeping a current link selectable."""
-    current_keys = set(current)
-    areas = list(GrowingArea.objects.all())
-    paths = area_paths(areas)
-    crops = Crop.objects.all()
-    varieties = Variety.objects.select_related("crop")
-    plantings = Planting.objects.select_related("crop", "variety", "area")
-    # A dated event has nothing left to tick, so only an outstanding one is offered —
-    # and one this task already links, whatever its date, so editing keeps the link.
-    linked_events = [pk for field, pk in current_keys if field == "event"]
-    events = (
-        PlantingEvent.objects.filter(Q(actual_date__isnull=True) | Q(pk__in=linked_events))
-        .select_related("planting__crop", "planting__variety", "planting__area")
-        .order_by("planned_date", "id")
-    )
-
-    def kept(field, record):
-        return not record.is_archived or (field, record.pk) in current_keys
-
-    def area_label(area):
-        return paths.get(area.pk, area.name)
-
-    def event_label(event):
-        day = event.planned_date or event.actual_date
-        return " · ".join(
-            [
-                str(event.get_kind_display()),
-                date_format(day, "DATE_FORMAT"),
-                planting_label(event.planting),
-            ]
-        )
-
-    def planting_label(planting):
-        parts = [str(planting.crop)]
-        if planting.variety_id:
-            parts.append(planting.variety.name)
-        if planting.area_id:
-            parts.append(paths.get(planting.area_id, planting.area.name))
-        parts.append(str(planting.start_year))
-        parts.append(planting.label or _("Planting %(number)s") % {"number": planting.pk})
-        return " · ".join(parts)
-
-    rows = {
-        "area": [(f"area-{area.pk}", area_label(area)) for area in areas if kept("area", area)],
-        "crop": [(f"crop-{crop.pk}", crop.name) for crop in crops if kept("crop", crop)],
-        "variety": [
-            (f"variety-{variety.pk}", f"{variety.crop.name} · {variety.name}")
-            for variety in varieties
-            if kept("variety", variety)
-        ],
-        "planting": [
-            (f"planting-{planting.pk}", planting_label(planting)) for planting in plantings
-        ],
-        "event": [(f"event-{event.pk}", event_label(event)) for event in events],
-    }
-    return [(label, rows[field]) for field, label in LINK_GROUPS]
+# The link addresses a task form may carry; the picker itself offers plantings only.
+LINK_FIELDS = ("area", "crop", "variety", "planting", "event")
 
 
 def parse_link(value):
-    """``area-12`` in the form, ``("area", 12)`` in the service."""
+    """``planting-12`` in the form, ``("planting", 12)`` in the service."""
     if not value:
         return ()
     field, _separator, number = value.partition("-")
-    if field not in {name for name, _label in LINK_GROUPS}:
+    if field not in LINK_FIELDS:
         raise forms.ValidationError(_("Choose a valid record to link."))
     try:
         return (field, clean_record_id(number))
     except forms.ValidationError as exc:
         raise forms.ValidationError(_("Choose a valid record to link.")) from exc
+
+
+def planting_label(planting, paths):
+    """The picker's row text: crop · variety · area path · start year · label."""
+    parts = [str(planting.crop)]
+    if planting.variety_id:
+        parts.append(planting.variety.name)
+    if planting.area_id:
+        parts.append(paths.get(planting.area_id, planting.area.name))
+    parts.append(str(planting.start_year))
+    parts.append(planting.label or _("Planting %(number)s") % {"number": planting.pk})
+    return " · ".join(parts)
+
+
+def planting_choices(current=()):
+    """Plantings on a planned or ongoing cycle, plus any the task already links.
+
+    The choices only guide the picker: the service checks the cycle's state on save, so
+    a retry still reaches its receipt when a cycle completed after the form was rendered,
+    and an edit keeps a linked planting whose cycle has since finished selectable.
+    """
+    paths = area_paths(list(GrowingArea.objects.all()))
+    plantings = (
+        Planting.objects.filter(
+            Q(cycle__status__in=[PlantingCycle.Status.PLANNED, PlantingCycle.Status.ONGOING])
+            | Q(pk__in=current)
+        )
+        .select_related("crop", "variety", "area")
+        .order_by("-start_year", "crop__name_key", "variety__name_key", "id")
+    )
+    return [(f"planting-{planting.pk}", planting_label(planting, paths)) for planting in plantings]
+
+
+def _submitted_planting_pks(data, name):
+    """The planting addresses a bound form carries, ignoring malformed values."""
+    selected = set()
+    for value in data.getlist(name):
+        try:
+            parsed = parse_link(value)
+        except forms.ValidationError:
+            continue
+        if parsed and parsed[0] == "planting":
+            selected.add(parsed[1])
+    return selected
 
 
 class ChoiceToggleField(forms.MultipleChoiceField):
@@ -163,21 +142,23 @@ class CalendarFilterForm(forms.Form):
         }
 
 
-class TaskLinkField(forms.MultipleChoiceField):
-    """Accept well-formed addresses; the service checks the task's current state.
+class PlantingPickerField(forms.MultipleChoiceField):
+    """Accept well-formed planting addresses; the service checks the cycle's state.
 
-    A retry must reach its receipt even when a linked record was archived after
-    the first save, so the choices only guide the picker.
+    A retry must reach its receipt even when the cycle completed after the first save,
+    so the choices only guide the picker.
     """
 
     def validate(self, value):
         forms.Field.validate(self, value)
         for address in value or ():
-            parse_link(address)
+            parsed = parse_link(address)
+            if not parsed or parsed[0] != "planting":
+                raise forms.ValidationError(_("Choose a valid record to link."))
 
 
 class TaskForm(forms.Form):
-    """One planned task with optional text and any number of linked records."""
+    """One planned task with optional text and any number of linked plantings."""
 
     submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     expected_updated_at = VersionField(required=False)
@@ -196,32 +177,47 @@ class TaskForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
     )
-    link = TaskLinkField(
-        label=_("Linked records"),
+    plantings = PlantingPickerField(
+        label=_("Plantings"),
         required=False,
         choices=(),
-        help_text=_("Choose several records by selecting them together."),
+        widget=forms.CheckboxSelectMultiple,
+        help_text=_("Choose several plantings by selecting them together."),
+    )
+    event_kind = forms.ChoiceField(
+        label=_("Event type"),
+        required=False,
+        choices=[("", "---------"), *PlantingEvent.Kind.choices],
+        help_text=_("Ticking the task records this event on each linked planting."),
     )
 
     def __init__(self, *args, current_links=(), **kwargs):
         super().__init__(*args, **kwargs)
-        self.current_links = {link for link in current_links if link}
-        if not self.is_bound and self.current_links:
-            self.initial["link"] = [f"{field}-{pk}" for field, pk in sorted(self.current_links)]
-        self.fields["link"].choices = link_choices(self.current_links)
+        selected = {link[1] for link in current_links if link and link[0] == "planting"}
+        if self.is_bound:
+            selected |= _submitted_planting_pks(self.data, self.add_prefix("plantings"))
+        if not self.is_bound and selected:
+            self.initial["plantings"] = [f"planting-{pk}" for pk in sorted(selected)]
+        self.fields["plantings"].choices = planting_choices(selected)
         describe_fields(self)
 
     def clean(self):
         cleaned = super().clean()
         if not (cleaned.get("title") or "").strip() and not (cleaned.get("note") or "").strip():
             raise forms.ValidationError(_("Enter a title or a note for this task."))
+        if cleaned.get("plantings") and not cleaned.get("event_kind"):
+            self.add_error("event_kind", _("Choose an event type for the linked plantings."))
         return cleaned
 
     @property
     def links(self):
-        return tuple(
-            parse_link(address) for address in self.cleaned_data.get("link") or () if address
-        )
+        """The service's link tuples: one per selected planting, carrying the event kind."""
+        kind = self.cleaned_data.get("event_kind") or None
+        links = []
+        for address in self.cleaned_data.get("plantings") or ():
+            field, pk = parse_link(address)
+            links.append((field, pk, kind))
+        return tuple(links)
 
 
 class TaskActionForm(forms.Form):

@@ -13,7 +13,7 @@
           {% for week in weeks %}
           <tr>
             {% for value in week %}
-            <td class="calendar-day{% if not value.in_month %} is-outside{% endif %}{% if value.is_today %} is-today{% endif %}" data-date="{{ value.day|date:'Y-m-d' }}">
+            <td class="calendar-day{% if not value.in_month %} is-outside{% endif %}{% if value.is_today %} is-today{% endif %}"{% if value.in_month %} data-new-task-url="{% url 'planner:task-new' year month %}?date={{ value.day|date:'Y-m-d' }}"{% endif %} data-date="{{ value.day|date:'Y-m-d' }}">
               <h2 class="calendar-day-label">
                 <time datetime="{{ value.day|date:'Y-m-d' }}"{% if value.is_today %} aria-current="date"{% endif %}><span class="calendar-day-number">{{ value.day|date:'j' }}</span><span class="calendar-day-date">{{ value.day|date:'DATE_FORMAT' }}</span></time>
                 {% if value.is_today %}<span class="calendar-day-today">{% translate 'Today' %}</span>{% endif %}
@@ -72,7 +72,7 @@
       <section class="calendar-card" aria-labelledby="calendar-todo-title">
         <details class="calendar-todo"{% if panel.todo_open %} open{% endif %}>
           <summary><h2 id="calendar-todo-title" class="calendar-side-title">{% translate 'To do' %}</h2><span class="filter-arrow" aria-hidden="true"></span></summary>
-          <p class="field-help">{% translate 'A tick is final: it completes the task and records the linked planting or event. Reopening the task clears its completion day only.' %}</p>
+          <p class="field-help">{% translate 'A tick is final: it completes the task and records the chosen event on each linked planting. Reopening the task clears its completion day only.' %}</p>
           {% if todo_items %}
           <ul class="calendar-todo-items">
             {% for row in todo_items %}

@@ -407,6 +407,74 @@ def test_a_dismissed_panel_does_not_return_after_a_language_change(
         expect(page.locator("dialog[data-calendar-panel]")).to_have_count(0)
 
 
+def test_day_cell_task_shortcut_preserves_items_and_survives_filtering(
+    browser_endpoint, live_server, user, garden
+):
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        event = page.locator('.calendar-day[data-date="2026-05-10"] .calendar-item-title').first
+        event.click()
+        panel = page.locator("dialog[data-calendar-panel]")
+        expect(panel).to_be_visible()
+        assert "item=event-" in page.url
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+
+        # Filtering replaces the results, so the new grid needs its own delegated handler.
+        page.locator("[data-filter-disclosure] > summary").click()
+        page.get_by_role("checkbox", name="Planting events").check()
+        expect(page).to_have_url(re.compile(r"type=event"))
+        page.locator('.calendar-day[data-date="2026-05-12"]').click()
+        task_url = reverse("planner:task-new", args=[2026, 5]) + "?date=2026-05-12"
+        expect(page).to_have_url(live_server.url + task_url)
+        expect(page.locator("input[name=planned_date]")).to_have_value("2026-05-12")
+
+
+def test_the_planting_picker_filters_as_you_type_and_saves_several(
+    browser_endpoint, live_server, user, garden
+):
+    from planner.models import PlannedTask
+
+    second = create_planting(
+        actor=user,
+        crop=garden.crop,
+        start_year=2026,
+        area=garden.other,
+        label="Synthetic far batch",
+    ).record
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + reverse("planner:task-new", args=[2026, 5]))
+        page.locator("input[name=title]").fill("Synthetic picked task")
+        search = page.locator("[data-planting-search]")
+        expect(search).to_be_visible()
+        boxes = page.locator("input[name=plantings]")
+        expect(boxes).to_have_count(3)
+        # Whitespace-split terms match anywhere in the row's text.
+        search.fill("far")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(2)
+        search.fill("synthetic far batch")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(1)
+        search.fill("no such planting")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(0)
+        expect(page.locator("[data-planting-no-results]")).to_be_visible()
+        search.fill("")
+        expect(page.locator("input[name=plantings]:visible")).to_have_count(3)
+        page.locator(f'input[name=plantings][value="planting-{garden.planting.pk}"]').check()
+        page.locator(f'input[name=plantings][value="planting-{second.pk}"]').check()
+        expect(page.locator("[data-planting-chips] li")).to_have_count(2)
+        page.locator("select[name=event_kind]").select_option("planting_out")
+        page.get_by_role("button", name="Save task").click()
+        expect(page).to_have_url(re.compile(r"/calendar/2026/5/\?item=task-\d+$"))
+    task = PlannedTask.objects.get(title="Synthetic picked task")
+    assert set(task.links.values_list("planting_id", flat=True)) == {
+        garden.planting.pk,
+        second.pk,
+    }
+    assert set(task.links.values_list("event_kind", flat=True)) == {"planting_out"}
+
+
 def test_a_task_can_be_added_and_ticked_off_from_the_month(browser_endpoint, live_server, user):
     with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
         login(page, live_server, user, "en")

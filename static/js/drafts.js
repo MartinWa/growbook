@@ -26,7 +26,7 @@
     event,
     cycle,
     "cycle-transition": ["date"],
-    task: ["planned_date", "title", "note", "link"],
+    task: ["planned_date", "title", "note", "plantings", "event_kind"],
     expense: ["description", "purchased_on", "total_price", "category", "purchased_quantity", "unit", "crop", "variety", "useful_life_years"],
     allocation: ["growing_year", "amount", "share", "quantity_used", "scope", "cycle_ids", "method"],
     sale: ["description", "sold_on", "quantity", "unit_price", "total_price", "cycle", "variety"],
@@ -158,7 +158,7 @@
         // Scalar controls must never silently drop extra values from an untrusted snapshot.
         for (const [name, entries] of Object.entries({...draft.fields, ...draft.tokens})) {
           const inputs = controls(form, name);
-          const multi = tags.includes(name) || name === "action_plantings" || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
+          const multi = tags.includes(name) || name === "action_plantings" || name === "plantings" || name.endsWith("category_ids") || name === "remove_photos" || name === "cycle_ids";
           // One checkbox or radio stores no value when cleared, so 0 and 1 are both valid.
           const choice = inputs.some(input => ["checkbox", "radio"].includes(input.type));
           // A row that no longer exists keeps no control to apply to; its value is unused.
