@@ -16,7 +16,7 @@ retries, unsaved writing and photo limits — is in [Getting started](getting-st
   has a title.
 - **Add photos** attaches photos to the observation; **Add tags** links it to a planting,
   growing area, crop or variety.
-- **Link to a planting** optionally performs one planting action in the same save; see
+- **Link to a planting** optionally performs one or more planting actions in the same save; see
   [Planting actions while writing](#planting-actions-while-writing).
 - **Show in calendar** adds the observation to the [calendar](calendar.md#what-appears);
   it is off by default, because planting events already appear there.
@@ -70,7 +70,7 @@ carry no photo edit or delete actions on the observation page.
 
 ## Planting actions while writing
 
-**Link to a planting** starts collapsed. Choose one action:
+**Link to a planting** starts collapsed. Choose one action per block:
 
 - **Start a new planting** needs a crop, or derives it from the selected variety. Variety
   and area are optional. It defaults to Ongoing with the observation's date as the actual
@@ -89,9 +89,17 @@ carry no photo edit or delete actions on the observation page.
   and offers **Start**, **Complete**, **Reopen** and **Return to Planned**, with
   corrections between any two statuses.
 
+**Add another action** appends a second block with its own action choice, planting picker
+and fields, so a single save can record a replanting on one planting and a sowing on
+another. Each block follows the observation date for its own default dates and loads its
+own cycle details. A planting may appear in at most one block per save. A filled block can
+be minimized to a short summary while you work on the others — it still saves with its
+values — and removed again before saving; both work from the keyboard. Without JavaScript
+the form keeps today's single block and notes that adding several actions needs JavaScript.
+
 The plantings an action touches are linked automatically. One save commits the observation,
-the action, links, evaluations and photos together, and the action runs once even if it is
-retried. Editing or deleting the observation later never repeats the action.
+all actions, links, evaluations and photos together, and every action runs once even if the
+save is retried. Editing or deleting the observation later never repeats the actions.
 Without JavaScript, choose an existing planting and use **Load planting details** before
 editing cycle fields.
 

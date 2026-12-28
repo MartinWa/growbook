@@ -262,6 +262,24 @@ msgstr ""
 msgid "A planting can only be selected once."
 msgstr "En odling kan bara väljas en gång."
 
+msgid "A planting can only be used in one action block."
+msgstr "En odling kan bara användas i ett åtgärdsblock."
+
+msgid "At most %(count)s planting actions fit in one save."
+msgstr "Du kan lägga till högst %(count)s åtgärder i en sparning."
+
+msgid "Add another action"
+msgstr "Lägg till ytterligare åtgärd"
+
+msgid "Minimize"
+msgstr "Minimera"
+
+msgid "Remove action"
+msgstr "Ta bort åtgärd"
+
+msgid "Adding several planting actions in one save needs JavaScript. Without JavaScript, this form records one planting action."
+msgstr "Att lägga till flera åtgärder i samma sparande kräver JavaScript. Utan JavaScript registrerar formuläret en åtgärd."
+
 msgid ""
 "A selected event no longer belongs to this observation. Reload it before "
 "saving."

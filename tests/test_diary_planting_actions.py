@@ -10,6 +10,7 @@ import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections
 from django.urls import reverse
+from django.utils import translation
 
 from core.models import Photo
 from core.writes import validated_write
@@ -959,3 +960,542 @@ def test_an_event_action_without_plantings_is_rejected_before_writing(user):
         capture(user, PlantingEventAction(plantings=(), kind="sowing"))
     assert not DiaryEntry.objects.exists() and not DiarySubmission.objects.exists()
     assert not PlantingEvent.objects.exists()
+
+
+def capture_actions(user, actions, **kwargs):
+    """Save several typed actions in one capture through the multi-action call shape."""
+    return create_entry(
+        author=user,
+        date=kwargs.pop("date", date(2026, 1, 2)),
+        body=kwargs.pop("body", "Synthetic observation"),
+        uploads=kwargs.pop("uploads", ()),
+        submission_key=kwargs.pop("submission_key", uuid4()),
+        actions=actions,
+        action_uploads=kwargs.pop("action_uploads", None),
+        **kwargs,
+    )
+
+
+def test_two_event_actions_in_one_save_link_both_plantings(user, event_plantings):
+    one, two, _other = event_plantings
+    result = capture_actions(
+        user,
+        [
+            PlantingEventAction(plantings=(one.pk,), kind="sowing"),
+            PlantingEventAction(plantings=(two.pk,), kind="replanting"),
+        ],
+    )
+    assert result.created
+    events = list(PlantingEvent.objects.order_by("pk"))
+    assert len(events) == 2
+    assert {event.planting_id for event in events} == {one.pk, two.pk}
+    assert {event.kind for event in events} == {"sowing", "replanting"}
+    entry = result.entry
+    assert set(entry.links.values_list("planting_id", flat=True)) == {one.pk, two.pk}
+    assert set(entry.events.values_list("planting_id", flat=True)) == {one.pk, two.pk}
+
+
+def test_a_new_planting_and_an_event_action_in_one_save(user, planting_catalog, event_plantings):
+    crop = planting_catalog[0]
+    existing = event_plantings[0]
+    before = Planting.objects.count()
+    result = capture_actions(
+        user,
+        [
+            NewPlantingAction(crop=crop.pk),
+            PlantingEventAction(plantings=(existing.pk,), kind="sowing"),
+        ],
+    )
+    assert Planting.objects.count() == before + 1
+    created = Planting.objects.order_by("-pk").first()
+    assert created.crop_id == crop.pk
+    entry = result.entry
+    assert set(entry.links.values_list("planting_id", flat=True)) == {created.pk, existing.pk}
+    event = PlantingEvent.objects.get()
+    assert event.planting_id == existing.pk
+    assert entry.events.get().event_id == event.pk
+
+
+def test_a_new_planting_block_keeps_its_own_photos_in_a_combined_save(
+    user, planting_catalog, event_plantings, image_upload
+):
+    crop = planting_catalog[0]
+    existing = event_plantings[0]
+    result = capture_actions(
+        user,
+        [
+            NewPlantingAction(crop=crop.pk),
+            PlantingEventAction(plantings=(existing.pk,), kind="sowing"),
+        ],
+        uploads=[image_upload()],
+        action_uploads=[[image_upload(format="PNG")], []],
+    )
+    created = Planting.objects.order_by("-pk").first()
+    assert created.photos.count() == 1
+    assert result.entry.photos.count() == 1
+    assert Photo.objects.count() == 2
+    assert all(
+        sum(
+            getattr(photo, field) is not None
+            for field in ("entry_id", "planting_id", "area_id", "variety_id", "category_id")
+        )
+        == 1
+        for photo in Photo.objects.all()
+    )
+
+
+def test_a_failing_second_action_rolls_back_everything_and_an_identical_retry_succeeds(
+    user, planting_catalog, event_plantings, monkeypatch
+):
+    from diary import services
+
+    crop = planting_catalog[0]
+    one, _two, _other = event_plantings
+    key = uuid4()
+    actions = [
+        NewPlantingAction(crop=crop.pk),
+        PlantingEventAction(plantings=(one.pk,), kind="sowing"),
+    ]
+    original = services.execute_action
+    calls = 0
+
+    def fail_second(action, rows):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("Synthetic second action failure")
+        return original(action, rows)
+
+    monkeypatch.setattr(services, "execute_action", fail_second)
+    with pytest.raises(OSError):
+        capture_actions(user, actions, submission_key=key)
+    assert (
+        not DiaryEntry.objects.exists()
+        and not DiarySubmission.objects.exists()
+        and not PlantingEvent.objects.exists()
+        and not Photo.objects.exists()
+    )
+    assert Planting.objects.count() == 3
+    monkeypatch.setattr(services, "execute_action", original)
+    saved = capture_actions(user, actions, submission_key=key)
+    assert saved.created
+    assert saved.entry.links.count() == 2
+    replay = capture_actions(user, actions, submission_key=key)
+    assert not replay.created and replay.entry.pk == saved.entry.pk
+    assert Planting.objects.count() == 4
+    assert PlantingEvent.objects.count() == 1
+    assert DiaryEntry.objects.count() == 1
+
+
+def test_several_actions_replay_and_a_changed_payload_conflicts(user, event_plantings):
+    one, two, _other = event_plantings
+    key = uuid4()
+    actions = [
+        PlantingEventAction(plantings=(one.pk,), kind="sowing"),
+        PlantingEventAction(plantings=(two.pk,), kind="replanting"),
+    ]
+    first = capture_actions(user, actions, submission_key=key)
+    replay = capture_actions(user, actions, submission_key=key)
+    assert first.created and not replay.created
+    assert replay.entry.pk == first.entry.pk
+    assert DiaryEntry.objects.count() == 1
+    assert PlantingEvent.objects.count() == 2
+    with pytest.raises(SubmissionConflict):
+        capture_actions(
+            user,
+            [actions[0], PlantingEventAction(plantings=(two.pk,), kind="sowing")],
+            submission_key=key,
+        )
+    assert DiaryEntry.objects.count() == 1
+    assert PlantingEvent.objects.count() == 2
+
+
+def test_the_same_planting_in_two_actions_is_rejected(user, event_plantings):
+    one, two, _other = event_plantings
+    # Pin the language: the message text is translated once catalogued.
+    with translation.override("en"), pytest.raises(ValidationError, match="one action block"):
+        capture_actions(
+            user,
+            [
+                PlantingEventAction(plantings=(one.pk,), kind="sowing"),
+                PlantingEventAction(plantings=(one.pk, two.pk), kind="replanting"),
+            ],
+        )
+    assert not DiaryEntry.objects.exists() and not DiarySubmission.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_several_actions_are_fingerprinted_as_an_actions_list(user, event_plantings):
+    from diary.actions import action_payload, normalize_action
+    from diary.services import payload_fingerprint
+
+    one, two, _other = event_plantings
+    day = date(2026, 1, 2)
+    actions = [
+        PlantingEventAction(plantings=(one.pk,), kind="sowing"),
+        PlantingEventAction(plantings=(two.pk,), kind="replanting"),
+    ]
+    result = capture_actions(user, actions, date=day, body="Synthetic fingerprint")
+    payloads = [action_payload(normalize_action(action, day), ()) for action in actions]
+    expected = payload_fingerprint(day, "Synthetic fingerprint", (), (), actions=payloads)
+    receipt = DiarySubmission.objects.get(entry=result.entry)
+    assert receipt.payload_sha256 == expected
+    # The single-action key is not used, so the shapes never collide.
+    single = payload_fingerprint(day, "Synthetic fingerprint", (), (), action=payloads[0])
+    assert receipt.payload_sha256 != single
+
+
+def test_a_single_action_keeps_the_legacy_fingerprint_through_the_actions_call(
+    user, planting_catalog
+):
+    crop = planting_catalog[0]
+    action = NewPlantingAction(crop=crop.pk)
+    day = date(2026, 1, 2)
+    legacy = capture(user, action, date=day)
+    listed = capture_actions(user, [action], date=day)
+    legacy_hash = DiarySubmission.objects.get(entry=legacy.entry).payload_sha256
+    listed_hash = DiarySubmission.objects.get(entry=listed.entry).payload_sha256
+    assert legacy_hash == listed_hash
+
+
+def test_http_two_event_blocks_save_and_replay_together(client, user, event_plantings):
+    one, two, _other = event_plantings
+    client.force_login(user)
+    data = {
+        "submission_key": str(uuid4()),
+        "date": "2026-01-02",
+        "body": "Synthetic two blocks",
+        "planting_action": "event",
+        "action_plantings": [one.pk],
+        "event-kind": "sowing",
+        "event-actual_date": "2026-01-02",
+        "block1-planting_action": "event",
+        "block1-action_plantings": [two.pk],
+        "block1-event-kind": "replanting",
+        "block1-event-actual_date": "2026-01-02",
+    }
+    response = client.post(reverse("diary:capture"), data)
+    assert response.status_code == 302
+    entry = DiaryEntry.objects.get()
+    assert set(entry.links.values_list("planting_id", flat=True)) == {one.pk, two.pk}
+    assert PlantingEvent.objects.count() == 2
+    assert entry.events.count() == 2
+    replay = client.post(reverse("diary:capture"), data)
+    assert replay.status_code == 302
+    assert DiaryEntry.objects.count() == 1
+    assert PlantingEvent.objects.count() == 2
+    changed = client.post(reverse("diary:capture"), {**data, "block1-event-kind": "sowing"})
+    assert changed.status_code == 409
+    assert DiaryEntry.objects.count() == 1
+    assert PlantingEvent.objects.count() == 2
+
+
+def test_http_a_new_planting_block_and_an_event_block_save_together(
+    client, user, planting_catalog, event_plantings
+):
+    crop = planting_catalog[0]
+    existing = event_plantings[0]
+    client.force_login(user)
+    before = Planting.objects.count()
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic new plus event",
+            "planting_action": "new",
+            "planting-crop": crop.pk,
+            "planting-start_year": 2026,
+            "planting-status": "ongoing",
+            "planting-started_on": "2026-01-02",
+            "planting-lifespan": "annual",
+            "block1-planting_action": "event",
+            "block1-action_plantings": [existing.pk],
+            "block1-event-kind": "sowing",
+            "block1-event-actual_date": "2026-01-02",
+        },
+    )
+    assert response.status_code == 302
+    assert Planting.objects.count() == before + 1
+    created = Planting.objects.order_by("-pk").first()
+    entry = DiaryEntry.objects.get()
+    assert set(entry.links.values_list("planting_id", flat=True)) == {created.pk, existing.pk}
+    assert PlantingEvent.objects.get().planting_id == existing.pk
+
+
+def test_http_the_same_planting_in_two_blocks_is_rejected(client, user, event_plantings):
+    one, _two, _other = event_plantings
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic duplicate planting",
+            "planting_action": "event",
+            "action_plantings": [one.pk],
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "event",
+            "block1-action_plantings": [one.pk],
+            "block1-event-kind": "replanting",
+            "block1-event-actual_date": "2026-01-02",
+        },
+    )
+    assert response.status_code == 422
+    form = response.context["capture_form"]
+    assert form.errors["block1-action_plantings"]
+    assert not DiaryEntry.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_http_a_failing_second_block_rolls_back_the_first(client, user, members):
+    one, two = members
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic rollback",
+            "planting_action": "event",
+            "action_plantings": [one.pk],
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "cycle",
+            "block1-action_planting": two.pk,
+            "block1-cycle-status": "ongoing",
+            "block1-cycle-started_on": "2026-01-02",
+            "block1-cycle-expected_updated_at": "2020-01-01T00:00:00+00:00",
+        },
+    )
+    assert response.status_code == 409
+    assert not DiaryEntry.objects.exists()
+    assert not DiarySubmission.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_http_a_failed_post_exposes_every_submitted_block(client, user, event_plantings):
+    one, two, _other = event_plantings
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic exposed blocks",
+            "planting_action": "event",
+            "action_plantings": [one.pk],
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "event",
+            "block1-action_plantings": [two.pk],
+            "block1-event-kind": "not-a-kind",
+            "block1-event-actual_date": "2026-01-02",
+        },
+    )
+    assert response.status_code == 422
+    form = response.context["capture_form"]
+    assert [block.index for block in form.action_blocks] == [0, 1]
+    assert form.action_blocks[0].prefix == ""
+    assert form.action_blocks[1].prefix == "block1-"
+    assert form.action_blocks[1].event_form.errors["kind"]
+    assert not DiaryEntry.objects.exists()
+    assert not PlantingEvent.objects.exists()
+
+
+def test_http_load_details_fill_an_additional_blocks_cycle_fields(client, user, members):
+    one, two = members
+    client.force_login(user)
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic load details",
+            "planting_action": "event",
+            "action_plantings": [one.pk],
+            "event-kind": "sowing",
+            "event-actual_date": "2026-01-02",
+            "block1-planting_action": "cycle",
+            "block1-action_planting": two.pk,
+            "choose_action": "1",
+            "choose_action_block": "1",
+        },
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200
+    cycle_form = response.context["form"]
+    assert cycle_form.prefix == "block1-cycle"
+    cycle = PlantingCycle.objects.get(pk=two.cycle_id)
+    assert cycle_form["status"].value() == cycle.status
+    assert cycle_form["expected_updated_at"].value() == cycle.updated_at.isoformat()
+    assert not DiaryEntry.objects.exists()
+
+
+def new_planting_block(prefix, crop, photos=(), label=""):
+    """POST fields for one "start a new planting" action block; block 0 is unprefixed."""
+    data = {
+        f"{prefix}planting_action": "new",
+        f"{prefix}planting-crop": crop.pk,
+        f"{prefix}planting-start_year": 2026,
+        f"{prefix}planting-status": "ongoing",
+        f"{prefix}planting-started_on": "2026-01-02",
+        f"{prefix}planting-lifespan": "annual",
+    }
+    if label:
+        data[f"{prefix}planting-label"] = label
+    if photos:
+        data[f"{prefix}planting-photos"] = photos
+    return data
+
+
+def test_http_two_new_planting_blocks_each_with_photos_up_to_the_owner_limit_save(
+    client, user, planting_catalog, image_upload, settings
+):
+    settings.PHOTO_MAX_COUNT = 2
+    crop = planting_catalog[0]
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic two plantings with photos",
+            **new_planting_block(
+                "", crop, [image_upload(), image_upload()], label="Synthetic first planting"
+            ),
+            **new_planting_block(
+                "block1-",
+                crop,
+                [image_upload(), image_upload()],
+                label="Synthetic second planting",
+            ),
+        },
+    )
+    assert response.status_code == 302
+    plantings = list(Planting.objects.order_by("pk"))
+    assert len(plantings) == 2
+    assert [planting.photos.count() for planting in plantings] == [2, 2]
+    assert Photo.objects.count() == 4
+    entry = DiaryEntry.objects.get()
+    assert set(entry.links.values_list("planting_id", flat=True)) == {
+        planting.pk for planting in plantings
+    }
+    assert entry.photos.count() == 0
+
+
+def test_http_exceeding_one_blocks_photo_count_is_refused_without_saving(
+    client, user, planting_catalog, image_upload, settings
+):
+    settings.PHOTO_MAX_COUNT = 2
+    crop = planting_catalog[0]
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic too many block photos",
+            **new_planting_block("", crop, [image_upload(), image_upload()]),
+            **new_planting_block("block1-", crop, [image_upload() for _ in range(3)]),
+        },
+    )
+    assert response.status_code == 422
+    assert "Too many photos were selected. Nothing was saved." in response.text
+    assert not DiaryEntry.objects.exists()
+    assert not DiarySubmission.objects.exists()
+    assert not Planting.objects.exists()
+    assert not Photo.objects.exists()
+
+
+def test_http_the_shared_byte_budget_spans_all_blocks(
+    client, user, planting_catalog, image_upload, settings
+):
+    crop = planting_catalog[0]
+    settings.PHOTO_MAX_TOTAL_BYTES = image_upload().size + 1
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("diary:capture"),
+        {
+            "submission_key": str(uuid4()),
+            "date": "2026-01-02",
+            "body": "Synthetic shared budget across blocks",
+            **new_planting_block("", crop, [image_upload()]),
+            **new_planting_block("block1-", crop, [image_upload()]),
+        },
+    )
+    assert response.status_code == 422
+    assert "The photos exceed the total upload limit. Nothing was saved." in response.text
+    assert not DiaryEntry.objects.exists()
+    assert not Planting.objects.exists()
+    assert not Photo.objects.exists()
+
+
+def test_the_shared_byte_budget_spans_action_blocks(user, planting_catalog, image_upload, settings):
+    crop = planting_catalog[0]
+    settings.PHOTO_MAX_TOTAL_BYTES = image_upload().size + 1
+    with pytest.raises(ValidationError, match="total upload limit"):
+        capture_actions(
+            user,
+            [NewPlantingAction(crop=crop.pk), NewPlantingAction(crop=crop.pk)],
+            action_uploads=[[image_upload()], [image_upload()]],
+        )
+    assert not DiaryEntry.objects.exists()
+    assert not DiarySubmission.objects.exists()
+    assert not Planting.objects.exists()
+    assert not Photo.objects.exists()
+
+
+def test_http_block_zero_photo_buckets_are_unchanged(
+    client, user, planting_catalog, image_upload, settings
+):
+    settings.PHOTO_MAX_COUNT = 2
+    crop = planting_catalog[0]
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    data = {
+        "submission_key": str(uuid4()),
+        "date": "2026-01-02",
+        "body": "",
+        **new_planting_block("", crop, [image_upload(), image_upload()]),
+        "library": [image_upload(), image_upload()],
+    }
+    # Entry photos and block 0's planting photos keep their separate buckets.
+    response = client.post(reverse("diary:capture"), data)
+    assert response.status_code == 302
+    assert Photo.objects.count() == 4
+    # A third entry photo overflows the entry bucket although the planting bucket has room.
+    data["submission_key"] = str(uuid4())
+    data["library"] = [image_upload() for _ in range(3)]
+    data["planting-photos"] = [image_upload()]
+    response = client.post(reverse("diary:capture"), data)
+    assert response.status_code == 422
+    assert "Too many photos were selected. Nothing was saved." in response.text
+    assert DiaryEntry.objects.count() == 1
+    assert Photo.objects.count() == 4
+
+
+def test_http_more_blocks_than_the_cap_is_refused_without_saving(
+    client, user, planting_catalog, settings
+):
+    settings.DIARY_MAX_ACTION_BLOCKS = 2
+    crop = planting_catalog[0]
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    data = {
+        "submission_key": str(uuid4()),
+        "date": "2026-01-02",
+        "body": "Synthetic too many action blocks",
+        **new_planting_block("", crop, label="Synthetic block zero"),
+    }
+    for index in (1, 2):
+        data.update(new_planting_block(f"block{index}-", crop, label=f"Synthetic block {index}"))
+    response = client.post(reverse("diary:capture"), data)
+    assert response.status_code == 422
+    assert b"planting actions fit in one save" in response.content
+    assert not DiaryEntry.objects.exists()
+    assert not Planting.objects.exists()

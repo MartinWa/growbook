@@ -1,35 +1,46 @@
 {% load i18n %}
-<details class="form-disclosure planting-action" data-planting-action{% if form.action_open %} open{% endif %}>
-  <summary><span>{% translate 'Link to a planting' %}</span><span class="filter-arrow" aria-hidden="true"></span></summary>
-  <div class="disclosure-fields">
-    {% include 'components/field.html' with field=form.planting_action %}
-    <div data-existing-planting>{% include 'components/field.html' with field=form.action_planting %}</div>
-    <div data-existing-plantings>{% include 'components/field.html' with field=form.action_plantings %}</div>
-    <button type="button" class="btn btn-outline" data-action-load hidden>{% translate 'Load planting details' %}</button>
-    <noscript><button type="submit" class="btn btn-outline" name="choose_action" value="1" formnovalidate>{% translate 'Load planting details' %}</button></noscript>
-    <p data-action-status role="status" aria-live="polite" data-error="{% translate 'Planting details could not be loaded. Retry before saving.' %}"></p>
-    <section data-capture-action="new" data-new-planting>
-      {% with planting_form=form.planting_form %}
-        {% for field in planting_form.hidden_fields %}{{ field }}{% endfor %}
-        {% include 'components/field.html' with field=planting_form.crop %}
-        {% include 'components/field.html' with field=planting_form.start_year %}
-        {% include 'components/field.html' with field=planting_form.label %}
-        {% include 'garden/cycle_fields.html' with form=planting_form %}
-        {% for field in planting_form.detail_fields %}{% include 'components/field.html' %}{% endfor %}
-        <p class="field-help">{% translate 'These optional photos belong to the planting. Diary photos stay with the observation.' %}</p>
-        {% for field in planting_form.note_fields %}{% include 'components/field.html' with planting_photos=True %}{% endfor %}
-      {% endwith %}
-      <fieldset class="disclosure-fields">
-        <legend>{% translate 'First event' %}</legend>
-        <p class="field-help">{% translate 'Optionally record the first event for this planting. The observation date is used when no actual date is chosen.' %}</p>
-        {% for field in form.first_event_form %}{% include 'components/field.html' %}{% endfor %}
-      </fieldset>
-    </section>
-    <section data-capture-action="event">
-      {% for field in form.event_form %}{% include 'components/field.html' %}{% endfor %}
-    </section>
-    <section data-capture-action="cycle">{% include 'diary/_cycle_action_fields.html' with form=form.cycle_form %}</section>
-    <p class="field-help">{% translate 'The observation is linked automatically. Notes for the planting or event are optional. Status changes apply to the entire cycle.' %}</p>
-    <noscript><p class="field-help">{% translate 'Choose an action and planting, then load its details before changing cycle fields. Use Current status for Start, Complete, Reopen or Return to Planned.' %}</p></noscript>
+<div class="planting-action-block" data-action-block="{{ block.index }}">
+  <details class="form-disclosure planting-action" data-planting-action{% if block.open %} open{% endif %}>
+    <summary><span>{% translate 'Link to a planting' %}</span><span class="filter-arrow" aria-hidden="true"></span></summary>
+    <div class="disclosure-fields">
+      {% include 'components/field.html' with field=block.choice_fields.0 %}
+      <div data-existing-planting>{% include 'components/field.html' with field=block.choice_fields.1 %}</div>
+      <div data-existing-plantings>{% include 'components/field.html' with field=block.choice_fields.2 %}</div>
+      <button type="button" class="btn btn-outline" data-action-load hidden>{% translate 'Load planting details' %}</button>
+      <noscript><button type="submit" class="btn btn-outline" name="choose_action" value="1" formnovalidate>{% translate 'Load planting details' %}</button></noscript>
+      <p data-action-status role="status" aria-live="polite" data-error="{% translate 'Planting details could not be loaded. Retry before saving.' %}"></p>
+      <section data-capture-action="new" data-new-planting>
+        {% with planting_form=block.planting_form %}
+          {% for field in planting_form.hidden_fields %}{{ field }}{% endfor %}
+          {% include 'components/field.html' with field=planting_form.crop %}
+          {% include 'components/field.html' with field=planting_form.start_year %}
+          {% include 'components/field.html' with field=planting_form.label %}
+          {% include 'garden/cycle_fields.html' with form=planting_form %}
+          {% for field in planting_form.detail_fields %}{% include 'components/field.html' %}{% endfor %}
+          <p class="field-help">{% translate 'These optional photos belong to the planting. Diary photos stay with the observation.' %}</p>
+          {% for field in planting_form.note_fields %}{% include 'components/field.html' with planting_photos=True %}{% endfor %}
+        {% endwith %}
+        <fieldset class="disclosure-fields">
+          <legend>{% translate 'First event' %}</legend>
+          <p class="field-help">{% translate 'Optionally record the first event for this planting. The observation date is used when no actual date is chosen.' %}</p>
+          {% for field in block.first_event_form %}{% include 'components/field.html' %}{% endfor %}
+        </fieldset>
+      </section>
+      <section data-capture-action="event">
+        {% for field in block.event_form %}{% include 'components/field.html' %}{% endfor %}
+      </section>
+      <section data-capture-action="cycle">{% include 'diary/_cycle_action_fields.html' with form=block.cycle_form %}</section>
+      <p class="field-help">{% translate 'The observation is linked automatically. Notes for the planting or event are optional. Status changes apply to the entire cycle.' %}</p>
+      <noscript><p class="field-help">{% translate 'Choose an action and planting, then load its details before changing cycle fields. Use Current status for Start, Complete, Reopen or Return to Planned.' %}</p></noscript>
+      <div class="form-actions" data-action-tools hidden>
+        <button type="button" class="btn btn-outline" data-action-minimize>{% translate 'Minimize' %}</button>
+        <button type="button" class="btn btn-outline" data-action-remove>{% translate 'Remove action' %}</button>
+      </div>
+    </div>
+  </details>
+  <div class="form-actions" data-action-minimized hidden>
+    <p data-action-summary-text></p>
+    <button type="button" class="btn btn-outline" data-action-edit>{% translate 'Edit' %}</button>
+    <button type="button" class="btn btn-outline" data-action-remove>{% translate 'Remove action' %}</button>
   </div>
-</details>
+</div>
