@@ -72,7 +72,6 @@ TEMPLATES = [
                 "core.context_processors.app_release",
                 "core.appearance.appearance_context",
                 "core.culture.culture_context",
-                "core.context_processors.currency_label",
             ],
         },
     },
@@ -115,21 +114,6 @@ def environment_time_zone():
     return name
 
 
-# One display label for the whole instance; amounts are never converted or summed across labels.
-CURRENCY_LABELS = ("SEK", "EUR", "USD", "GBP", "NOK", "DKK")
-
-
-def environment_currency():
-    """Refuse an unknown label at startup instead of rendering a misleading amount."""
-    label = os.environ.get("GROWBOOK_CURRENCY", "SEK").strip() or "SEK"
-    if label not in CURRENCY_LABELS:
-        raise ImproperlyConfigured(
-            f"GROWBOOK_CURRENCY must be one of {', '.join(CURRENCY_LABELS)}, not {label!r}."
-        )
-    return label
-
-
-CURRENCY_LABEL = environment_currency()
 REST_FRAMEWORK = {
     # Bearer access tokens only: browser sessions never authenticate API calls.
     "DEFAULT_AUTHENTICATION_CLASSES": ("api.auth.ApiTokenAuthentication",),

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from django.db import OperationalError
 from django.test import Client
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 from django.utils import timezone
 
 from economy.models import Allocation, EconomySubmission, Expense, Sale
@@ -84,7 +84,9 @@ def test_economy_pages_render_translated_navigation_filters_empty_states_and_cur
     response = signed_in.get(reverse("economy:list"))
     assert response.status_code == 200 and response.context["year"] == 2026
     assert ("Economy" if language == "en" else "Ekonomi") in response.content.decode()
-    assert b"SEK" in response.content and b"data-currency-form" not in response.content
+    # Currency follows the language-derived culture: en→en-GB→GBP, sv→sv→SEK.
+    expected_currency = b"GBP" if language == "en" else b"SEK"
+    assert expected_currency in response.content and b"data-currency-form" not in response.content
     records = signed_in.get(reverse("economy:records"))
     assert records.status_code == 200 and b"<search>" in records.content
     assert records.context["year"] == 2026 and records.context["expense_page"].number == 1
@@ -320,17 +322,21 @@ def test_deletion_requires_confirmation_and_a_current_version_for_every_member(
     assert signed_in.get(reverse("economy:list"), {"year": 2028}).context["totals"]["growing"] == 0
 
 
-def test_currency_label_is_configuration_and_not_a_per_user_route(signed_in, settings):
-    assert settings.CURRENCY_LABEL == "SEK"
+def test_currency_label_follows_the_region_cookie(signed_in):
+    from core.culture import CULTURE_COOKIE
+
+    # The signed_in fixture sets language=en, which resolves to en-GB (GBP).
+    page = signed_in.get(reverse("economy:list"))
+    assert page.context["currency_label"] == "GBP" and b"GBP" in page.content
+
+    signed_in.cookies[CULTURE_COOKIE] = "sv"
     page = signed_in.get(reverse("economy:list"))
     assert page.context["currency_label"] == "SEK" and b"SEK" in page.content
-    settings.CURRENCY_LABEL = "EUR"
+    assert b"GBP" not in page.content
+
+    signed_in.cookies[CULTURE_COOKIE] = "en-US"
     page = signed_in.get(reverse("economy:list"))
-    assert page.context["currency_label"] == "EUR" and b"EUR" in page.content
-    assert b"SEK" not in page.content
-    with pytest.raises(NoReverseMatch):
-        reverse("set_currency")
-    assert signed_in.post("/accounts/currency/", {"currency": "EUR"}).status_code == 404
+    assert page.context["currency_label"] == "USD" and b"USD" in page.content
 
 
 def test_planting_links_open_the_cost_per_plant_view_without_inline_cost_summaries(

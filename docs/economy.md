@@ -25,9 +25,10 @@ keep the filters of the page you are on, and a single year is always one step aw
   the current year, so it never counts costs that have not happened yet. A year you select
   explicitly still shows that year's planned estimates.
 
-One currency label applies to the whole installation and is set in configuration: `SEK`,
-`EUR`, `USD`, `GBP`, `NOK` or `DKK`. It is presentation only; amounts are never converted.
-Enter every amount on one consistent basis. Amounts keep exact two-decimal precision.
+The currency label follows the region selected in the account menu: Swedish (SEK),
+English (UK) (GBP), or English (US) (USD). It is presentation only; amounts are never
+converted. Enter every amount on one consistent basis. Amounts keep exact two-decimal
+precision.
 
 ## Expenses and allocations
 

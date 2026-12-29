@@ -41,8 +41,8 @@ docker compose run --rm growbook python manage.py createsuperuser
    See [Garden registers](garden-registers.md).
 4. Add or plan plantings, then write observations in the **Diary**. See
    [Plantings](plantings.md) and [Diary](diary.md).
-5. If you want growing costs, set the currency label in configuration and add purchases in
-   **Economy**. See [Economy](economy.md).
+5. If you want growing costs, choose your region in the account menu (this sets the
+   currency label) and add purchases in **Economy**. See [Economy](economy.md).
 6. Take a backup and verify a clean restore before recording real data; see
    [Backup and recovery](backup-and-recovery.md).
 

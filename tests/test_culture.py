@@ -12,6 +12,7 @@ from core.culture import (
     CULTURE_COOKIE,
     CULTURES,
     culture_context,
+    currency_for,
     resolve_culture,
     week_start_for,
 )
@@ -62,13 +63,23 @@ def test_week_start_for(code, expected):
     assert week_start_for(code) == expected
 
 
+@pytest.mark.parametrize(
+    "code,expected",
+    [("sv", "SEK"), ("en-GB", "GBP"), ("en-US", "USD"), ("unknown", "SEK"), (None, "SEK")],
+)
+def test_currency_for(code, expected):
+    assert currency_for(code) == expected
+
+
 def test_culture_context_describes_the_active_culture_and_all_choices():
     context = culture_context(make_request(cookie="en-US", language="sv"))
     assert context["culture_code"] == "en-US"
     assert context["culture_label"] == "English (US)"
     assert context["culture_week_start"] == 6
+    assert context["currency_label"] == "USD"
     assert context["culture_choices"] == [
-        {"code": code, "label": CULTURES[code][0]} for code in CULTURES
+        {"code": code, "label": CULTURES[code][0], "currency": CULTURES[code][3]}
+        for code in CULTURES
     ]
     assert [choice["code"] for choice in context["culture_choices"]] == ["sv", "en-GB", "en-US"]
 
@@ -78,6 +89,7 @@ def test_culture_context_defaults_to_swedish():
     assert context["culture_code"] == "sv"
     assert context["culture_label"] == "Svenska (Sverige)"
     assert context["culture_week_start"] == 0
+    assert context["currency_label"] == "SEK"
 
 
 def test_culture_form_is_public_and_remembers_a_browser_cookie(client):

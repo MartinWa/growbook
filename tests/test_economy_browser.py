@@ -95,6 +95,10 @@ def test_minimal_purchase_currency_label_and_retry_after_a_committed_but_uncerta
 ):
     path = reverse("economy:expense-create")
     with economy_page(browser_endpoint, live_server, user, language) as page:
+        # Pin the region so the currency label is SEK regardless of language.
+        page.context.add_cookies(
+            [{"name": "growbook_culture", "value": "sv", "url": live_server.url}]
+        )
         page.goto(live_server.url + path + "?year=2028")
         expect(page.locator("#id_purchased_on")).to_have_value("2026-05-09")
         expect(page.locator("#id_purchased_quantity")).to_be_visible()
