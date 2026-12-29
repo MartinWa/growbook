@@ -1,5 +1,5 @@
 {% load i18n %}
-<form method="post" action="{% url 'set_culture' %}" class="culture-form">
+<form method="post" action="{% url 'set_culture' %}" class="culture-form" data-auto-submit>
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ request.get_full_path }}">
   <label for="culture">{% translate 'Region' %}</label>
