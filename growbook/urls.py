@@ -11,6 +11,7 @@ from core.views import (
     api_tokens,
     favicon,
     release_status,
+    set_culture,
     set_season,
 )
 
@@ -21,6 +22,7 @@ urlpatterns = [
     path("accounts/logout/", LogoutView.as_view(), name="logout"),
     path("accounts/language/", login_not_required(set_language), name="set_language"),
     path("accounts/season/", set_season, name="set_season"),
+    path("accounts/culture/", set_culture, name="set_culture"),
     path("accounts/tokens/", api_tokens, name="api-tokens"),
     path("accounts/tokens/<int:pk>/revoke/", api_token_revoke, name="api-token-revoke"),
     path("accounts/tokens/<int:pk>/delete/", api_token_delete, name="api-token-delete"),

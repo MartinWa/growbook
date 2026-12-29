@@ -28,6 +28,7 @@ from garden.views._shared import return_url
 
 from .api_tokens import delete_token, issue_token, revoke_token, tokens_for
 from .appearance import SEASON_COOKIE, SEASON_COOKIE_AGE, SEASON_MODES
+from .culture import CULTURE_COOKIE, CULTURE_COOKIE_AGE, CULTURES
 from .forms import ApiTokenForm, ConfirmForm, form_error
 from .images import FORMATS
 from .media import private_path
@@ -59,6 +60,29 @@ def set_season(request):
         SEASON_COOKIE,
         mode,
         max_age=SEASON_COOKIE_AGE,
+        secure=request.is_secure(),
+        samesite="Lax",
+    )
+    return response
+
+
+@login_not_required
+@require_POST
+def set_culture(request):
+    requested = request.POST.get("culture")
+    if requested not in CULTURES:
+        return HttpResponseBadRequest(_("Choose a valid region."))
+    destination = request.POST.get("next", "/")
+    if destination.startswith("/") and url_has_allowed_host_and_scheme(
+        destination, allowed_hosts=None
+    ):
+        response = HttpResponseRedirect(destination)
+    else:
+        response = HttpResponseRedirect("/")
+    response.set_cookie(
+        CULTURE_COOKIE,
+        requested,
+        max_age=CULTURE_COOKIE_AGE,
         secure=request.is_secure(),
         samesite="Lax",
     )

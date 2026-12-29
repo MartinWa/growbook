@@ -698,6 +698,34 @@ def test_month_query_count_is_fixed_for_a_full_month(user, garden, django_assert
     assert "Synthetic tomato · Synthetic variety · Synthetic batch" in titles
 
 
+def test_one_extra_row_costs_no_extra_query(user, garden, django_assert_num_queries):
+    def read_month():
+        items = month_items(2026, 5)
+        # Rendering every label must not re-fetch anything per row either.
+        return [(item.meta, item.title) for item in items]
+
+    # One row of every kind, so each of the month's queries is exercised.
+    make_event(user, garden, planned=date(2026, 5, 10))
+    make_entry(user, day=date(2026, 5, 9), show_in_calendar=True)
+    make_task(user, day=date(2026, 5, 12))
+    with django_assert_num_queries(6):
+        small = read_month()
+    assert len(small) == 3
+
+    # Ten more rows of every kind, on days of their own so nothing pairs up.
+    for day in (2, 3, 4, 5, 6, 7, 8, 11, 13, 14):
+        make_event(user, garden, planned=date(2026, 5, day))
+    for day in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24):
+        make_entry(user, day=date(2026, 5, day), show_in_calendar=True)
+    for day in (25, 26, 27, 28, 29, 30, 1, 2, 3, 4):
+        make_task(user, day=date(2026, 5, day))
+    # The same six queries return eleven times the rows: the count scales with the
+    # querysets, never with the rows they return.
+    with django_assert_num_queries(6):
+        large = read_month()
+    assert len(large) == 33
+
+
 def test_a_first_event_from_a_new_planting_is_one_calendar_item(user, garden):
     make_entry(
         user,

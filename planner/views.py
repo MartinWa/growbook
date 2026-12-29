@@ -15,6 +15,7 @@ from django.utils.http import urlencode
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from core.culture import resolve_culture, week_start_for
 from core.forms import DeleteForm, form_error, valid_post
 from diary.models import DiaryLink
 from garden.models import Planting, PlantingCycle
@@ -183,6 +184,7 @@ def _month_page(request, year, month):
         address_from=(
             request.GET.get("from") if request.GET.get("from") in queries.SIDE_COLUMNS else None
         ),
+        week_start=week_start_for(resolve_culture(request)),
     )
     if address is not None and context["panel"] is None:
         raise Http404

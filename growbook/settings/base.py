@@ -71,6 +71,7 @@ TEMPLATES = [
                 "core.context_processors.photo_limits",
                 "core.context_processors.app_release",
                 "core.appearance.appearance_context",
+                "core.culture.culture_context",
                 "core.context_processors.currency_label",
             ],
         },

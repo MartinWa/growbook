@@ -11,7 +11,6 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
-from core.weeks import first_weekday
 from diary.models import DiaryEntry, DiaryEntryEvent, DiaryLink
 from garden.models import GrowingArea, PlantingEvent
 from garden.queries import descendant_ids
@@ -541,8 +540,8 @@ def _navigation(year, month, today=None):
     }
 
 
-def weekday_names():
-    base = date(2024, 1, 1) + timedelta(days=first_weekday())
+def weekday_names(week_start=0):
+    base = date(2024, 1, 1) + timedelta(days=week_start)
     return [date_format(base + timedelta(days=offset), "D") for offset in range(7)]
 
 
@@ -596,7 +595,15 @@ def _panel(items, unfiltered, address=None, day=None, address_from=None):
 
 
 def month_context(
-    year, month, *, today=None, filters=None, address=None, day=None, address_from=None
+    year,
+    month,
+    *,
+    today=None,
+    filters=None,
+    address=None,
+    day=None,
+    address_from=None,
+    week_start=0,
 ):
     today = today or timezone.localdate()
     filters = filters or {}
@@ -618,7 +625,7 @@ def month_context(
             )
             for date_value in week
         ]
-        for week in calendar.Calendar(first_weekday()).monthdatescalendar(year, month)
+        for week in calendar.Calendar(week_start).monthdatescalendar(year, month)
     ]
     previous = _shift(year, month, -1)
     following = _shift(year, month, 1)
@@ -626,7 +633,7 @@ def month_context(
         "year": year,
         "month": month,
         "month_label": date_format(start, "F Y"),
-        "weekdays": weekday_names(),
+        "weekdays": weekday_names(week_start),
         "weeks": weeks,
         "items": items,
         "has_items": bool(items),
