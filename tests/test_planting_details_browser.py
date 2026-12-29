@@ -283,6 +283,24 @@ def test_unknown_single_variety_has_no_switcher_and_keeps_start_available(
         expect(panel.locator(".planting-actions .btn-primary")).to_have_text("Start cycle")
 
 
+def test_end_of_cycle_is_the_last_primary_action(live_server, user, browser_endpoint, detail_batch):
+    first, _, _ = detail_batch
+    with browser_page(browser_endpoint) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + first.get_absolute_url())
+        links = page.locator(".planting-detail .planting-actions a.btn")
+        expect(links).to_have_count(3)
+        expect(links.nth(0)).to_have_text("Edit planting")
+        expect(links.nth(1)).to_have_text("Add variety")
+        for index in (0, 1):
+            assert "btn-primary" not in (links.nth(index).get_attribute("class") or "").split()
+        last = links.last
+        expect(last).to_have_text("End planting cycle")
+        assert "btn-primary" in (last.get_attribute("class") or "").split()
+        completion = urlsplit(last.get_attribute("href"))
+        assert completion.path == reverse("garden:cycle-complete", args=[first.cycle_id])
+
+
 @pytest.mark.parametrize("language", ["sv", "en"])
 @pytest.mark.parametrize("width", [320, 1280])
 @pytest.mark.parametrize("javascript", [False, True])

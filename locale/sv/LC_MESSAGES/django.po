@@ -32,6 +32,9 @@ msgstr "Språk"
 msgid "Change"
 msgstr "Byt"
 
+msgid "Region"
+msgstr "Region"
+
 msgid "Log out"
 msgstr "Logga ut"
 
@@ -1452,6 +1455,9 @@ msgstr "Vinter"
 
 msgid "Choose a valid season."
 msgstr "Välj en giltig årstid."
+
+msgid "Choose a valid region."
+msgstr "Välj en giltig region."
 
 msgid "Choose an item from the list to view its details."
 msgstr "Välj något i listan för att visa detaljer."

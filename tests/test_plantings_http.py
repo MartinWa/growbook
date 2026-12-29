@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -1576,3 +1577,153 @@ def test_sqlite_batch_duplicate_is_visible_and_can_be_corrected_and_retried(
     added.refresh_from_db()
     assert added.variety_id == third.pk and added.label == "Synthetic draft"
     assert Photo.objects.count() == int(with_photos)
+
+
+@pytest.mark.parametrize("hx", [False, True])
+@pytest.mark.parametrize("editing", [False, True])
+def test_parent_area_is_refused_on_the_planting_form(client, user, catalog, hx, editing):
+    """An area with child areas is refused on the form itself, not only in the service."""
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    record = catalog["planting"]
+    data = (
+        edit_payload(catalog, record, area=catalog["root"].pk)
+        if editing
+        else payload(catalog, area=catalog["root"].pk)
+    )
+    path = (
+        reverse("garden:planting-edit", args=[record.pk])
+        if editing
+        else reverse("garden:planting-create")
+    )
+    headers = {"HTTP_HX_REQUEST": "true"} if hx else {}
+    response = client.post(path, data, **headers)
+    assert response.status_code == 422
+    message = "Choose an area without child areas for a new association."
+    assert message in response.text
+    assert 'data-field-errors="area"' in response.text
+    if not hx:
+        assert message in str(response.context["form"].errors["area"])
+        assert response.context["form"]["area"].value() == str(catalog["root"].pk)
+    assert Planting.objects.count() == 1
+    assert not PlantingSubmission.objects.filter(key=data["submission_key"]).exists()
+    record.refresh_from_db()
+    assert record.area_id == catalog["child"].pk
+
+
+@pytest.mark.parametrize("overview", ["area", "list"])
+def test_batch_thumbnail_falls_back_to_a_variety_photo_when_no_member_has_one(
+    client, user, planting_catalog, image_upload, overview
+):
+    crop, first, _, area = planting_catalog
+    illustrated = create_variety(
+        actor=user, crop=crop, name="Amber", uploads=[image_upload()]
+    ).record
+    original = create_planting(
+        actor=user, crop=crop, variety=first, area=area, start_year=2027
+    ).record
+    added = create_planting(
+        actor=user,
+        crop=crop,
+        variety=illustrated,
+        area=area,
+        start_year=2027,
+        batch_planting=original,
+    ).record
+    photo = illustrated.photos.get()
+    client.force_login(user)
+    path = (
+        area.get_absolute_url()
+        if overview == "area"
+        else reverse("garden:planting-status", args=["planned"])
+    )
+    response = client.get(path, {"year": 2027})
+    assert response.status_code == 200
+    groups = (
+        response.context["planting_groups"]
+        if overview == "area"
+        else response.context["cycle_groups"]
+    )
+    assert len(groups) == 1
+    group = groups[0]
+    assert set(group["records"]) == {original, added}
+    assert not list(original.photos.all()) and not list(added.photos.all())
+    assert group["thumbnail"] == photo
+    image = f'<img class="variety-thumbnail" src="{photo.thumbnail_url}"'
+    if overview == "area":
+        summary = response.text.split('<details class="planting-batch"')[1].split("</summary>")[0]
+        assert image in summary
+    else:
+        assert image in response.text
+
+
+def test_detail_gallery_falls_back_to_the_variety_photo(
+    client, user, planting_catalog, image_upload
+):
+    crop, _, _, _ = planting_catalog
+    illustrated = create_variety(
+        actor=user, crop=crop, name="Amber", uploads=[image_upload()]
+    ).record
+    photo = illustrated.photos.get()
+    record = create_planting(actor=user, crop=crop, variety=illustrated, start_year=2027).record
+    client.force_login(user)
+    response = client.get(record.get_absolute_url())
+    assert response.status_code == 200
+    assert response.context["record"].gallery_photos == [photo]
+    assert photo.thumbnail_url in response.text
+    own = create_planting(
+        actor=user,
+        crop=crop,
+        variety=illustrated,
+        start_year=2027,
+        uploads=[image_upload()],
+    ).record
+    own_photo = own.photos.get()
+    response = client.get(own.get_absolute_url())
+    assert response.context["record"].gallery_photos == [own_photo]
+    assert own_photo.thumbnail_url in response.text
+    assert photo.thumbnail_url not in response.text
+
+
+def test_event_table_rows_follow_the_effective_date_then_id(client, user, catalog):
+    """Rows use Coalesce(actual_date, planned_date), not the model's created_at ordering."""
+    client.force_login(user)
+    record = catalog["planting"]
+    existing = catalog["event"]  # planned 2025-12-20, actual 2026-01-02
+    actual_only = create_planting_event(
+        actor=user,
+        planting=record,
+        kind="other",
+        actual_date=date(2025, 10, 5),
+        note="Synthetic actual only",
+    ).record
+    early = create_planting_event(
+        actor=user,
+        planting=record,
+        kind="sowing",
+        planned_date=date(2025, 11, 1),
+        note="Synthetic early plan",
+    ).record
+    actual_wins = create_planting_event(
+        actor=user,
+        planting=record,
+        kind="harvest_start",
+        planned_date=date(2026, 3, 1),
+        actual_date=date(2026, 2, 10),
+        note="Synthetic actual wins",
+    ).record
+    same_day = create_planting_event(
+        actor=user,
+        planting=record,
+        kind="harvest_end",
+        planned_date=date(2026, 2, 10),
+        note="Synthetic same day",
+    ).record
+    response = client.get(record.get_absolute_url())
+    assert response.status_code == 200
+    order = [int(pk) for pk in re.findall(r'<tr id="event-(\d+)">', response.text)]
+    # Planned-only and actual-only dates mix by their effective date; the actual
+    # date wins when both exist, and the 2026-02-10 tie breaks by id. Events
+    # without any date are impossible (planting_event_has_date constraint).
+    assert order == [actual_only.pk, early.pk, existing.pk, actual_wins.pk, same_day.pk]
+    assert [event.pk for event in response.context["events"]] == order

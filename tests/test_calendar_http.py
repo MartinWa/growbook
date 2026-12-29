@@ -484,6 +484,19 @@ def test_each_month_renders_its_own_decorative_vignette(client, user, month, nam
     assert 'aria-hidden="true"' in page.text
 
 
+def test_the_vignette_declares_its_frame_in_every_month(client, user):
+    client.force_login(user)
+    for month in (5, 1):
+        page = client.get(month_url(2026, month))
+        assert page.status_code == 200
+        # The width and height attributes hold the artwork's 2:1 frame from the first
+        # paint, before the file loads, so the header cannot jump when it arrives.
+        image = re.search(r'<img class="calendar-vignette"[^>]*>', page.text, re.S)
+        assert image is not None
+        assert 'width="1200"' in image.group(0)
+        assert 'height="600"' in image.group(0)
+
+
 def test_the_day_panel_does_not_repeat_item_ids(client, user, garden):
     for number in range(3):
         make_entry(user, day=date(2026, 5, 9), title=f"Synthetic day {number}")

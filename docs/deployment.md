@@ -85,7 +85,6 @@ docker run --rm growbook:local python -c "import secrets; print(secrets.token_ur
 | `GROWBOOK_ALLOWED_HOSTS` | Comma-separated exact hostnames, without schemes; no wildcard. |
 | `GROWBOOK_CSRF_TRUSTED_ORIGINS` | Comma-separated trusted HTTPS origins. |
 | `GROWBOOK_TIME_ZONE` | Garden timezone as an IANA name; defaults to `Europe/Stockholm`. An invalid name stops startup. |
-| `GROWBOOK_CURRENCY` | One display label for the whole instance: `SEK`, `EUR`, `USD`, `GBP`, `NOK` or `DKK`; defaults to `SEK`. An unknown label stops startup. |
 | `GROWBOOK_UPDATE_CHECK` | Check public stable release metadata; defaults to `true`. |
 | `GROWBOOK_MIGRATE_ON_START` | Apply pending migrations at startup; defaults to `true`. |
 | `GROWBOOK_TRUSTED_PROXY` | TCP peer IP seen by Waitress inside the container, or `*` for any peer. An empty value (the default) disables proxy header trust. |
@@ -239,6 +238,12 @@ The month-note migration removes the shared **Month note** that earlier releases
 the calendar's side column, and it deletes the stored note bodies and their save receipts
 as it runs, without asking. Copy anything you want to keep out of **Month note** before
 you stop the container; the pre-upgrade backup preserves it until you go back to it.
+
+The `GROWBOOK_CURRENCY` environment variable is no longer read. The currency label now
+follows each browser's **Region** setting in the account menu (Swedish → SEK, English (UK)
+→ GBP, English (US) → USD). Amounts are never converted, so stored numbers are unchanged,
+but their currency label changes. After upgrading, pick the region whose currency matches
+the one you recorded amounts in.
 
 ```sh
 docker compose build growbook

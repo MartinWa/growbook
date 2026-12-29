@@ -1,0 +1,14 @@
+{% load i18n %}
+<form method="post" action="{% url 'set_culture' %}" class="culture-form" data-auto-submit>
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <label for="culture">{% translate 'Region' %}</label>
+  <div class="season-controls">
+    <select id="culture" name="culture">
+      {% for choice in culture_choices %}
+      <option value="{{ choice.code }}"{% if culture_code == choice.code %} selected{% endif %}>{{ choice.label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn-outline">{% translate 'Change' %}</button>
+  </div>
+</form>

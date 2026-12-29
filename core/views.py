@@ -28,6 +28,7 @@ from garden.views._shared import return_url
 
 from .api_tokens import delete_token, issue_token, revoke_token, tokens_for
 from .appearance import SEASON_COOKIE, SEASON_COOKIE_AGE, SEASON_MODES
+from .culture import CULTURE_COOKIE, CULTURE_COOKIE_AGE, CULTURES
 from .forms import ApiTokenForm, ConfirmForm, form_error
 from .images import FORMATS
 from .media import private_path
@@ -41,13 +42,13 @@ def favicon(request):
     return redirect(static("icons/favicon.svg"), permanent=True)
 
 
-@login_not_required
-@require_POST
-def set_season(request):
-    requested_mode = request.POST.get("season")
-    mode = next((allowed for allowed in SEASON_MODES if allowed == requested_mode), None)
-    if mode is None:
-        return HttpResponseBadRequest(_("Choose a valid season."))
+def _set_preference_cookie(request, *, field, allowed, cookie_name, cookie_age, error_message):
+    """Validate a posted preference, set its cookie, and redirect back safely."""
+    posted = request.POST.get(field)
+    # Take the cookie value from the server-side allowlist, never the raw post.
+    value = next((choice for choice in allowed if choice == posted), None)
+    if value is None:
+        return HttpResponseBadRequest(error_message)
     destination = request.POST.get("next", "/")
     if destination.startswith("/") and url_has_allowed_host_and_scheme(
         destination, allowed_hosts=None
@@ -56,13 +57,39 @@ def set_season(request):
     else:
         response = HttpResponseRedirect("/")
     response.set_cookie(
-        SEASON_COOKIE,
-        mode,
-        max_age=SEASON_COOKIE_AGE,
+        cookie_name,
+        value,
+        max_age=cookie_age,
         secure=request.is_secure(),
         samesite="Lax",
     )
     return response
+
+
+@login_not_required
+@require_POST
+def set_season(request):
+    return _set_preference_cookie(
+        request,
+        field="season",
+        allowed=SEASON_MODES,
+        cookie_name=SEASON_COOKIE,
+        cookie_age=SEASON_COOKIE_AGE,
+        error_message=_("Choose a valid season."),
+    )
+
+
+@login_not_required
+@require_POST
+def set_culture(request):
+    return _set_preference_cookie(
+        request,
+        field="culture",
+        allowed=CULTURES,
+        cookie_name=CULTURE_COOKIE,
+        cookie_age=CULTURE_COOKIE_AGE,
+        error_message=_("Choose a valid region."),
+    )
 
 
 @require_GET

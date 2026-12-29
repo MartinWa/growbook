@@ -158,6 +158,59 @@ def test_the_month_stacks_on_a_narrow_screen(browser_endpoint, live_server, user
         expect(page.locator(".calendar-month-label")).to_be_visible()
 
 
+def test_the_wide_grid_gives_every_cell_the_same_height(browser_endpoint, live_server, user):
+    from planner import services
+
+    # One item, on a day of its own: a filled cell beside empty ones and today.
+    services.create_task(actor=user, planned_date=date(2026, 5, 20), title="Synthetic height task")
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        cells = page.locator(".calendar-grid td")
+        expect(cells.first).to_be_visible()
+        boxes = [cells.nth(index).bounding_box() for index in range(cells.count())]
+        assert all(box is not None for box in boxes)
+        heights = {round(box["height"], 1) for box in boxes}
+        # table-layout: fixed with height: 7rem on every cell: a day's ordinary content
+        # fits the frame, so filled, today and empty cells all measure the same height.
+        assert len(heights) == 1
+        root = page.evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize)")
+        assert abs(heights.pop() - 7 * root) <= 1
+
+
+def test_the_narrow_grid_stacks_full_width_rows_and_hides_empty_days(
+    browser_endpoint, live_server, user
+):
+    from planner import services
+
+    # One item, on a day of its own; today (May 9) stays empty on purpose.
+    services.create_task(actor=user, planned_date=date(2026, 5, 20), title="Synthetic stack task")
+    with browser_page(browser_endpoint, viewport={"width": 390, "height": 844}) as page:
+        login(page, live_server, user, "en")
+        page.goto(live_server.url + month_url())
+        grid_box = page.locator(".calendar-grid").bounding_box()
+        assert grid_box is not None
+
+        filled = page.locator('.calendar-grid td[data-date="2026-05-20"]')
+        expect(filled).to_be_visible()
+        assert filled.evaluate("cell => getComputedStyle(cell).display") == "block"
+        filled_box = filled.bounding_box()
+        assert filled_box is not None
+        # A stacked cell is a full-width row, not a table cell beside its neighbors.
+        assert abs(filled_box["width"] - grid_box["width"]) <= 3
+
+        # Today keeps its row even with nothing in it; any other empty day is hidden,
+        # and so are the days outside the month.
+        today = page.locator('.calendar-grid td[data-date="2026-05-09"]')
+        expect(today).to_be_visible()
+        assert today.evaluate("cell => getComputedStyle(cell).display") == "block"
+        today_box = today.bounding_box()
+        assert today_box is not None
+        assert abs(today_box["width"] - grid_box["width"]) <= 3
+        expect(page.locator('.calendar-grid td[data-date="2026-05-02"]')).to_be_hidden()
+        expect(page.locator(".calendar-grid td.is-outside").first).to_be_hidden()
+
+
 def test_the_to_do_panel_sits_beside_the_grid_and_ticks_a_task_on_a_phone(
     browser_endpoint, live_server, user
 ):
@@ -988,6 +1041,26 @@ def test_the_picture_holds_its_frame_beside_the_controls(browser_endpoint, live_
         image_bottom = picture_box["y"] + picture_box["height"]
         assert abs(image_bottom - (controls_box["y"] + controls_box["height"])) < 2
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+
+
+def test_the_vignette_keeps_the_same_frame_in_every_month(browser_endpoint, live_server, user):
+    heights = {}
+    with browser_page(browser_endpoint, viewport={"width": 1280, "height": 900}) as page:
+        login(page, live_server, user, "en")
+        for month in (5, 1):
+            page.goto(live_server.url + reverse("planner:month", args=[2026, month]))
+            vignette = page.locator(".calendar-vignette")
+            expect(vignette).to_be_visible()
+            # The real artwork for the month decoded, and the declared width and height
+            # hold the 2:1 frame whatever the file behind them.
+            assert vignette.evaluate("image => image.naturalWidth") > 0
+            ratio = vignette.evaluate("image => image.clientWidth / image.clientHeight")
+            assert abs(ratio - 2) < 0.05
+            box = vignette.bounding_box()
+            assert box is not None
+            heights[month] = box["height"]
+    # May and January paint the same frame: the attributes, not the artwork, size the box.
+    assert abs(heights[5] - heights[1]) <= 1
 
 
 def test_an_overview_row_opens_the_panel_and_focus_returns_to_the_row(

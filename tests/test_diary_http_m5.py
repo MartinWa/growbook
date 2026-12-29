@@ -622,6 +622,84 @@ def test_detail_without_own_or_linked_photos_renders_no_photo_grid(client, user,
     assert 'class="photo-grid entry-photos"' not in response.text
 
 
+def event_section(response):
+    """The entry-events block of a detail page, without the rest of the HTML."""
+    return response.text.split('<section class="entry-events">')[1].split("</section>")[0]
+
+
+def test_detail_renders_the_planting_events_section(client, user, garden_records):
+    entry = create_entry(
+        author=user,
+        date=date(2026, 5, 9),
+        body="Synthetic observation",
+        uploads=[],
+        submission_key=uuid4(),
+        action=PlantingEventAction(
+            plantings=(garden_records.planting.pk,),
+            kind="sowing",
+            actual_date=date(2026, 5, 9),
+            note="Synthetic event note",
+        ),
+    ).entry
+    link = entry.events.select_related("event").get()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    section = event_section(response)
+    assert "Planting events" in section
+    assert "Sowing" in section
+    assert f'datetime="{link.event.actual_date.isoformat()}"' in section
+    assert f'href="{garden_records.planting.get_absolute_url()}"' in section
+    assert "Synthetic batch" in section
+    assert "Synthetic event note" in section
+
+
+def test_detail_without_events_renders_no_planting_events_section(client, user):
+    entry = make_entry(user)
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    assert '<section class="entry-events">' not in response.text
+    assert "Planting events" not in response.text
+
+
+def test_detail_renders_multiple_events_in_link_order(client, user, garden_records):
+    second = create_planting(
+        actor=user, crop=garden_records.crop, start_year=2026, label="Synthetic second"
+    ).record
+    entry = create_entry(
+        author=user,
+        date=date(2026, 5, 9),
+        body="Synthetic observation",
+        uploads=[],
+        submission_key=uuid4(),
+        actions=[
+            PlantingEventAction(
+                plantings=(garden_records.planting.pk,),
+                kind="sowing",
+                actual_date=date(2026, 5, 9),
+            ),
+            PlantingEventAction(
+                plantings=(second.pk,), kind="harvest_start", actual_date=date(2026, 5, 10)
+            ),
+        ],
+    ).entry
+    assert entry.events.count() == 2
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(entry.get_absolute_url())
+    assert response.status_code == 200
+    section = event_section(response)
+    # The links render in their id order: the first action's event, then the second's.
+    assert section.index("Sowing") < section.index("Harvest start")
+    assert section.index('datetime="2026-05-09"') < section.index('datetime="2026-05-10"')
+    assert section.index(garden_records.planting.get_absolute_url()) < section.index(
+        second.get_absolute_url()
+    )
+
+
 def test_list_cards_prefer_own_photos_over_linked_fallback(
     client, user, garden_records, image_upload
 ):
