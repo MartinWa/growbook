@@ -44,8 +44,10 @@ def favicon(request):
 
 def _set_preference_cookie(request, *, field, allowed, cookie_name, cookie_age, error_message):
     """Validate a posted preference, set its cookie, and redirect back safely."""
-    value = request.POST.get(field)
-    if value not in allowed:
+    posted = request.POST.get(field)
+    # Take the cookie value from the server-side allowlist, never the raw post.
+    value = next((choice for choice in allowed if choice == posted), None)
+    if value is None:
         return HttpResponseBadRequest(error_message)
     destination = request.POST.get("next", "/")
     if destination.startswith("/") and url_has_allowed_host_and_scheme(
