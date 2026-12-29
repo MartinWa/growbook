@@ -239,6 +239,12 @@ the calendar's side column, and it deletes the stored note bodies and their save
 as it runs, without asking. Copy anything you want to keep out of **Month note** before
 you stop the container; the pre-upgrade backup preserves it until you go back to it.
 
+The `GROWBOOK_CURRENCY` environment variable is no longer read. The currency label now
+follows each browser's **Region** setting in the account menu (Swedish → SEK, English (UK)
+→ GBP, English (US) → USD). Amounts are never converted, so stored numbers are unchanged,
+but their currency label changes. After upgrading, pick the region whose currency matches
+the one you recorded amounts in.
+
 ```sh
 docker compose build growbook
 docker compose stop growbook
