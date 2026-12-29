@@ -540,7 +540,7 @@ def _navigation(year, month, today=None):
     }
 
 
-def weekday_names(week_start=0):
+def weekday_names(week_start):
     base = date(2024, 1, 1) + timedelta(days=week_start)
     return [date_format(base + timedelta(days=offset), "D") for offset in range(7)]
 
@@ -603,7 +603,7 @@ def month_context(
     address=None,
     day=None,
     address_from=None,
-    week_start=0,
+    week_start,
 ):
     today = today or timezone.localdate()
     filters = filters or {}

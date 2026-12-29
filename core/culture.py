@@ -22,7 +22,8 @@ CULTURES = {
 DEFAULT_CULTURE = "sv"
 
 # When no explicit culture cookie exists, derive from the active language.
-# Map by base language so regional variants (e.g. "en-us") still resolve.
+# Map by base language so regional variants (e.g. "en-us") still resolve if
+# LANGUAGES ever gains them; today LANGUAGES only offers "sv" and "en".
 _LANGUAGE_TO_CULTURE = {"sv": "sv", "en": "en-GB"}
 
 

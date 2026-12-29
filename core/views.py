@@ -42,13 +42,11 @@ def favicon(request):
     return redirect(static("icons/favicon.svg"), permanent=True)
 
 
-@login_not_required
-@require_POST
-def set_season(request):
-    requested_mode = request.POST.get("season")
-    mode = next((allowed for allowed in SEASON_MODES if allowed == requested_mode), None)
-    if mode is None:
-        return HttpResponseBadRequest(_("Choose a valid season."))
+def _set_preference_cookie(request, *, field, allowed, cookie_name, cookie_age, error_message):
+    """Validate a posted preference, set its cookie, and redirect back safely."""
+    value = request.POST.get(field)
+    if value not in allowed:
+        return HttpResponseBadRequest(error_message)
     destination = request.POST.get("next", "/")
     if destination.startswith("/") and url_has_allowed_host_and_scheme(
         destination, allowed_hosts=None
@@ -57,36 +55,39 @@ def set_season(request):
     else:
         response = HttpResponseRedirect("/")
     response.set_cookie(
-        SEASON_COOKIE,
-        mode,
-        max_age=SEASON_COOKIE_AGE,
+        cookie_name,
+        value,
+        max_age=cookie_age,
         secure=request.is_secure(),
         samesite="Lax",
     )
     return response
+
+
+@login_not_required
+@require_POST
+def set_season(request):
+    return _set_preference_cookie(
+        request,
+        field="season",
+        allowed=SEASON_MODES,
+        cookie_name=SEASON_COOKIE,
+        cookie_age=SEASON_COOKIE_AGE,
+        error_message=_("Choose a valid season."),
+    )
 
 
 @login_not_required
 @require_POST
 def set_culture(request):
-    requested = request.POST.get("culture")
-    if requested not in CULTURES:
-        return HttpResponseBadRequest(_("Choose a valid region."))
-    destination = request.POST.get("next", "/")
-    if destination.startswith("/") and url_has_allowed_host_and_scheme(
-        destination, allowed_hosts=None
-    ):
-        response = HttpResponseRedirect(destination)
-    else:
-        response = HttpResponseRedirect("/")
-    response.set_cookie(
-        CULTURE_COOKIE,
-        requested,
-        max_age=CULTURE_COOKIE_AGE,
-        secure=request.is_secure(),
-        samesite="Lax",
+    return _set_preference_cookie(
+        request,
+        field="culture",
+        allowed=CULTURES,
+        cookie_name=CULTURE_COOKIE,
+        cookie_age=CULTURE_COOKIE_AGE,
+        error_message=_("Choose a valid region."),
     )
-    return response
 
 
 @require_GET

@@ -383,9 +383,9 @@ def test_the_previous_year_lists_completed_tasks_and_never_copies_them(user):
 
 
 def test_the_month_context_places_the_new_task_date(user):
-    context = month_context(2026, 5, today=date(2026, 5, 9))
+    context = month_context(2026, 5, today=date(2026, 5, 9), week_start=0)
     assert context["new_task_date"] == date(2026, 5, 9)
-    other = month_context(2026, 6, today=date(2026, 5, 9))
+    other = month_context(2026, 6, today=date(2026, 5, 9), week_start=0)
     assert other["new_task_date"] == date(2026, 6, 1)
 
 

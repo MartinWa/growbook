@@ -563,7 +563,7 @@ def test_previous_year_items_are_bounded(user, garden):
 
 
 def test_navigation_is_bounded_to_the_year_range():
-    first = month_context(2000, 1)
+    first = month_context(2000, 1, week_start=0)
     assert first["previous"] is None
     assert first["following"]["year"] == 2000
     assert first["following"]["month"] == 2
@@ -571,13 +571,13 @@ def test_navigation_is_bounded_to_the_year_range():
 
 def test_weekday_names_start_on_monday():
     with translation.override("en"):
-        assert weekday_names() == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        assert weekday_names(0) == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     with translation.override("sv"):
-        assert weekday_names()[0] == "mån"
+        assert weekday_names(0)[0] == "mån"
 
 
 def test_month_grid_is_monday_first_and_marks_today():
-    context = month_context(2026, 5, today=date(2026, 5, 9))
+    context = month_context(2026, 5, today=date(2026, 5, 9), week_start=0)
     assert all(week[0].day.weekday() == 0 for week in context["weeks"])
     today = [day for week in context["weeks"] for day in week if day.is_today]
     assert [day.day for day in today] == [date(2026, 5, 9)]
