@@ -6,11 +6,11 @@ from datetime import date
 from uuid import uuid4
 
 import pytest
-from django.db import close_old_connections, connection
+from django.db import OperationalError, close_old_connections, connection
 
 from core.models import User
 from planner import services
-from planner.models import PlannedTask, PlannerSubmission
+from planner.models import PlannedTask, PlannerSubmission, TaskSeries
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -195,3 +195,51 @@ def test_a_tick_whose_event_was_edited_meanwhile_records_the_day_once_on_a_retry
     assert PlantingEvent.objects.filter(planting=planting).count() == 1
     assert PlannerSubmission.objects.filter(key=key, kind="tick").count() == 1
     assert PlannedTask.objects.get(pk=task.pk).completed_on == date(2026, 5, 15)
+
+
+def test_simultaneous_generation_of_one_series_creates_each_occurrence_once(user):
+    series = services.create_series(
+        actor=user,
+        start_date=date(2026, 5, 4),
+        title="Concurrent series",
+        interval=1,
+        unit="weeks",
+        today=date(2026, 5, 6),
+    ).record
+    start = threading.Barrier(2)
+
+    def generate():
+        start.wait(timeout=10)
+        actor = User.objects.get(pk=user.pk)
+        current = TaskSeries.objects.get(pk=series.pk)
+        try:
+            return services.ensure_occurrences(
+                actor=actor, series=current, through_date=date(2026, 6, 30)
+            )
+        except OperationalError:
+            # A locked database is retryable; the re-run skips the dates already written.
+            return services.ensure_occurrences(
+                actor=actor, series=current, through_date=date(2026, 6, 30)
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(worker, generate) for _ in range(2)]
+        for future in futures:
+            future.result(timeout=20)
+    # Each occurrence exists exactly once, however the two generations interleaved.
+    dates = [
+        task.planned_date
+        for task in PlannedTask.objects.filter(series_id=series.pk).order_by("planned_date")
+    ]
+    assert dates == [
+        date(2026, 5, 4),
+        date(2026, 5, 11),
+        date(2026, 5, 18),
+        date(2026, 5, 25),
+        date(2026, 6, 1),
+        date(2026, 6, 8),
+        date(2026, 6, 15),
+        date(2026, 6, 22),
+        date(2026, 6, 29),
+    ]
+    assert len(dates) == len(set(dates))

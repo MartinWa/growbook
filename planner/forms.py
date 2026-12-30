@@ -158,7 +158,7 @@ class PlantingPickerField(forms.MultipleChoiceField):
 
 
 class TaskForm(forms.Form):
-    """One planned task with optional text and any number of linked plantings."""
+    """One planned task, optionally repeating, with links or a planting-start spec."""
 
     submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
     expected_updated_at = VersionField(required=False)
@@ -177,6 +177,33 @@ class TaskForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
     )
+    repeat_unit = forms.ChoiceField(
+        label=_("Repeats"),
+        required=False,
+        choices=[
+            ("", _("Never")),
+            ("days", _("Every N days")),
+            ("weeks", _("Every N weeks")),
+            ("months", _("Every N months")),
+        ],
+        initial="",
+    )
+    repeat_interval = forms.IntegerField(
+        label=_("Repeat interval"),
+        min_value=1,
+        required=False,
+        initial=1,
+    )
+    repeat_end_date = forms.DateField(
+        label=_("Repeat end date"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+    )
+    repeat_end_count = forms.IntegerField(
+        label=_("Repeat end count"),
+        min_value=1,
+        required=False,
+    )
     plantings = PlantingPickerField(
         label=_("Plantings"),
         required=False,
@@ -190,15 +217,87 @@ class TaskForm(forms.Form):
         choices=[("", "---------"), *PlantingEvent.Kind.choices],
         help_text=_("Ticking the task records this event on each linked planting."),
     )
+    when_ticked = forms.ChoiceField(
+        label=_("When ticked"),
+        required=False,
+        choices=[
+            ("events", _("Record events on the linked plantings")),
+            ("planting", _("Start a new planting")),
+        ],
+        initial="events",
+        help_text=_(
+            "A task either records events on its linked plantings or starts a new "
+            "planting, never both."
+        ),
+    )
+    start_crop = forms.ModelChoiceField(
+        label=_("Crop"),
+        queryset=Crop.objects.all(),
+        required=False,
+    )
+    start_variety = forms.ModelChoiceField(
+        label=_("Variety"),
+        queryset=Variety.objects.select_related("crop"),
+        required=False,
+    )
+    start_area = AreaPathChoiceField(
+        label=_("Growing area"),
+        queryset=GrowingArea.objects.all(),
+        required=False,
+    )
+    start_label = forms.CharField(
+        label=_("Planting label"),
+        max_length=251,
+        required=False,
+    )
 
-    def __init__(self, *args, current_links=(), **kwargs):
+    def __init__(self, *args, current_links=(), series=None, spec=None, **kwargs):
         super().__init__(*args, **kwargs)
+        if series is not None:
+            # The form of an occurrence edits the whole repeat, so it is prefilled from
+            # the series rather than from the occurrence, and the version token it
+            # carries is the series' own.
+            if not self.is_bound:
+                self.initial.update(
+                    {
+                        "planned_date": series.start_date,
+                        "title": series.title,
+                        "note": series.note,
+                        "event_kind": series.event_kind or "",
+                        "repeat_unit": series.unit,
+                        "repeat_interval": series.interval,
+                        "repeat_end_date": series.end_date,
+                        "repeat_end_count": series.end_count,
+                        "when_ticked": "planting" if series.crop_id is not None else "events",
+                        "start_crop": series.crop_id,
+                        "start_variety": series.variety_id,
+                        "start_area": series.area_id,
+                        "start_label": series.label,
+                        "expected_updated_at": series.updated_at,
+                    }
+                )
+            current_links = tuple(
+                ("planting", pk) for pk in series.plantings.values_list("pk", flat=True)
+            )
+        elif spec is not None and not self.is_bound:
+            # A one-off task that starts a planting keeps its spec across unrelated
+            # edits, so the form prefills it; the version token stays the task's own.
+            self.initial.update(
+                {
+                    "when_ticked": "planting",
+                    "start_crop": spec.crop_id,
+                    "start_variety": spec.variety_id,
+                    "start_area": spec.area_id,
+                    "start_label": spec.label,
+                }
+            )
         selected = {link[1] for link in current_links if link and link[0] == "planting"}
         if self.is_bound:
             selected |= _submitted_planting_pks(self.data, self.add_prefix("plantings"))
         if not self.is_bound and selected:
             self.initial["plantings"] = [f"planting-{pk}" for pk in sorted(selected)]
         self.fields["plantings"].choices = planting_choices(selected)
+        self.fields["start_area"].paths = area_paths(list(GrowingArea.objects.all()))
         describe_fields(self)
 
     def clean(self):
@@ -211,6 +310,41 @@ class TaskForm(forms.Form):
             self.add_error(
                 "event_kind",
                 _("Choose at least one planting for the event type, or clear the event type."),
+            )
+        if cleaned.get("repeat_unit"):
+            if cleaned.get("repeat_interval") is None:
+                self.add_error("repeat_interval", _("Enter how often the task repeats."))
+            end_date = cleaned.get("repeat_end_date")
+            if end_date is not None and cleaned.get("repeat_end_count") is not None:
+                self.add_error("repeat_end_count", _("Set an end date or an end count, not both."))
+            planned_date = cleaned.get("planned_date")
+            if end_date is not None and planned_date is not None and end_date < planned_date:
+                self.add_error(
+                    "repeat_end_date", _("Choose an end date on or after the planned date.")
+                )
+        # A submission that predates the choice, or leaves it blank, means events.
+        when_ticked = cleaned.get("when_ticked") or "events"
+        spec = any(
+            cleaned.get(name)
+            for name in ("start_crop", "start_variety", "start_area", "start_label")
+        )
+        if when_ticked == "planting":
+            crop = cleaned.get("start_crop")
+            if crop is None:
+                self.add_error("start_crop", _("Choose a crop for the planting to start."))
+            if cleaned.get("plantings"):
+                self.add_error(
+                    "plantings", _("Choose linked plantings or a planting to start, not both.")
+                )
+            variety = cleaned.get("start_variety")
+            if variety is not None and crop is not None and variety.crop_id != crop.pk:
+                self.add_error(
+                    "start_variety",
+                    _("Choose a variety of the selected crop, or leave it blank."),
+                )
+        elif spec:
+            self.add_error(
+                "when_ticked", _("Choose linked plantings or a planting to start, not both.")
             )
         return cleaned
 

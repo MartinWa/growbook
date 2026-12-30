@@ -10,9 +10,10 @@ from django.utils import translation
 
 from core import receipts
 from core.writes import validated_write
-from garden.models import PlantingCycle, PlantingEvent
+from garden.models import Planting, PlantingCycle, PlantingEvent
 from garden.services import (
     archive_area,
+    archive_crop,
     create_area,
     create_crop,
     create_planting,
@@ -21,7 +22,13 @@ from garden.services import (
     edit_planting_event,
 )
 from planner import services
-from planner.models import PlannedTask, PlannerSubmission, TaskLink
+from planner.models import (
+    PlannedTask,
+    PlannerSubmission,
+    TaskLink,
+    TaskPlantingStart,
+    TaskSeries,
+)
 from planner.queries import (
     link_label,
     month_context,
@@ -1064,3 +1071,874 @@ def test_a_resumed_tick_is_rejected_when_the_task_changed_after_it_was_completed
     for event in (recorded, added):
         event.refresh_from_db()
         assert event.actual_date is None
+
+
+# --- Task series: occurrence dates, generation, editing, deleting, spec ticks ---
+
+
+def occurrence_series(**values):
+    """An unsaved series; occurrence_dates is pure and never writes."""
+    rule = {"start_date": date(2027, 1, 31), "interval": 1, "unit": TaskSeries.Unit.MONTHS}
+    rule.update(values)
+    return TaskSeries(**rule)
+
+
+def make_series(user, *, start=date(2026, 5, 4), today=date(2026, 5, 6), **values):
+    """A weekly series whose occurrences exist through the end of ``today``'s month."""
+    submission = {
+        "actor": user,
+        "start_date": start,
+        "title": "Synthetic recurring task",
+        "note": "Synthetic recurring note",
+        "interval": 1,
+        "unit": TaskSeries.Unit.WEEKS,
+        "today": today,
+    }
+    submission.update(values)
+    return services.create_series(**submission).record
+
+
+def series_edit(user, series, *, today=date(2026, 5, 6), **overrides):
+    """Resubmit a series the way its form would, with the changes in ``overrides``."""
+    series.refresh_from_db()
+    values = {
+        "actor": user,
+        "pk": series.pk,
+        "start_date": series.start_date,
+        "title": series.title,
+        "note": series.note,
+        "interval": series.interval,
+        "unit": series.unit,
+        "end_date": series.end_date,
+        "end_count": series.end_count,
+        "links": tuple(
+            ("planting", planting.pk, series.event_kind) for planting in series.plantings.all()
+        ),
+        "crop": series.crop,
+        "variety": series.variety,
+        "area": series.area,
+        "label": series.label,
+        "expected_updated_at": series.updated_at,
+        "today": today,
+    }
+    values.update(overrides)
+    return services.edit_series(**values)
+
+
+def test_monthly_occurrences_keep_the_anchor_day_clamped_to_shorter_months():
+    series = occurrence_series()
+    assert services.occurrence_dates(series, date(2027, 5, 31)) == [
+        date(2027, 1, 31),
+        date(2027, 2, 28),
+        date(2027, 3, 31),
+        date(2027, 4, 30),
+        date(2027, 5, 31),
+    ]
+
+
+def test_monthly_occurrences_clamp_to_february_29_in_a_leap_year():
+    series = occurrence_series(start_date=date(2028, 1, 31))
+    assert services.occurrence_dates(series, date(2028, 3, 31)) == [
+        date(2028, 1, 31),
+        date(2028, 2, 29),
+        date(2028, 3, 31),
+    ]
+
+
+def test_a_monthly_interval_skips_the_months_between():
+    series = occurrence_series(interval=2)
+    assert services.occurrence_dates(series, date(2027, 7, 31)) == [
+        date(2027, 1, 31),
+        date(2027, 3, 31),
+        date(2027, 5, 31),
+        date(2027, 7, 31),
+    ]
+
+
+def test_day_and_week_units_step_from_the_anchor():
+    days = occurrence_series(start_date=date(2026, 5, 10), interval=3, unit=TaskSeries.Unit.DAYS)
+    assert services.occurrence_dates(days, date(2026, 5, 20)) == [
+        date(2026, 5, 10),
+        date(2026, 5, 13),
+        date(2026, 5, 16),
+        date(2026, 5, 19),
+    ]
+    weeks = occurrence_series(start_date=date(2026, 5, 4), interval=2, unit=TaskSeries.Unit.WEEKS)
+    assert services.occurrence_dates(weeks, date(2026, 6, 1)) == [
+        date(2026, 5, 4),
+        date(2026, 5, 18),
+        date(2026, 6, 1),
+    ]
+
+
+def test_the_end_date_is_inclusive():
+    series = occurrence_series(
+        start_date=date(2026, 5, 4), unit=TaskSeries.Unit.WEEKS, end_date=date(2026, 5, 18)
+    )
+    assert services.occurrence_dates(series, date(2026, 6, 30)) == [
+        date(2026, 5, 4),
+        date(2026, 5, 11),
+        date(2026, 5, 18),
+    ]
+
+
+def test_the_end_count_numbers_the_anchor_as_the_first_occurrence():
+    series = occurrence_series(start_date=date(2026, 5, 4), unit=TaskSeries.Unit.WEEKS, end_count=3)
+    assert services.occurrence_dates(series, date(2026, 12, 31)) == [
+        date(2026, 5, 4),
+        date(2026, 5, 11),
+        date(2026, 5, 18),
+    ]
+
+
+def test_the_through_date_cuts_the_occurrences_off():
+    series = occurrence_series(start_date=date(2026, 5, 4), unit=TaskSeries.Unit.WEEKS)
+    assert services.occurrence_dates(series, date(2026, 5, 17)) == [
+        date(2026, 5, 4),
+        date(2026, 5, 11),
+    ]
+
+
+def test_an_interval_below_one_is_rejected():
+    for interval in (0, -2):
+        with pytest.raises(ValidationError, match="at least 1"):
+            services.occurrence_dates(occurrence_series(interval=interval), date(2027, 5, 31))
+
+
+def test_creating_a_series_generates_occurrences_through_the_horizon(user):
+    series = make_series(user)
+    occurrences = list(PlannedTask.objects.filter(series=series).order_by("planned_date"))
+    assert [task.planned_date for task in occurrences] == [
+        date(2026, 5, 4),
+        date(2026, 5, 11),
+        date(2026, 5, 18),
+        date(2026, 5, 25),
+    ]
+    for task in occurrences:
+        assert (task.title, task.note) == ("Synthetic recurring task", "Synthetic recurring note")
+        assert task.completed_on is None
+
+
+def test_the_generation_horizon_uses_the_later_of_start_date_and_today(user):
+    # The start date is the later one, so generation runs through the start month's end.
+    started = make_series(user, start=date(2026, 5, 20), today=date(2026, 5, 6))
+    assert [
+        task.planned_date
+        for task in PlannedTask.objects.filter(series=started).order_by("planned_date")
+    ] == [date(2026, 5, 20), date(2026, 5, 27)]
+    # Today is the later one, so generation runs through today's month end.
+    running = make_series(user, start=date(2026, 4, 6), today=date(2026, 5, 6))
+    dates = [
+        task.planned_date
+        for task in PlannedTask.objects.filter(series=running).order_by("planned_date")
+    ]
+    assert (dates[0], dates[-1]) == (date(2026, 4, 6), date(2026, 5, 25))
+
+
+def test_a_series_occurrence_copies_the_link_template(user, garden):
+    series = make_series(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    occurrences = PlannedTask.objects.filter(series=series)
+    assert occurrences.count() == 4
+    for task in occurrences:
+        link = task.links.get()
+        assert (link.planting_id, link.event_kind) == (garden["planting"].pk, "sowing")
+    assert list(series.plantings.values_list("pk", flat=True)) == [garden["planting"].pk]
+    assert series.event_kind == "sowing"
+
+
+def test_a_series_occurrence_copies_the_planting_start_spec(user, garden):
+    variety = create_variety(actor=user, crop=garden["crop"], name="Synthetic variety").record
+    series = make_series(
+        user,
+        crop=garden["crop"],
+        variety=variety,
+        area=garden["child"],
+        label="Synthetic succession batch",
+    )
+    for task in PlannedTask.objects.filter(series=series):
+        spec = task.planting_start
+        assert (spec.crop_id, spec.variety_id, spec.area_id) == (
+            garden["crop"].pk,
+            variety.pk,
+            garden["child"].pk,
+        )
+        assert spec.label == "Synthetic succession batch"
+        assert not task.links.exists()
+
+
+def test_a_series_leaves_one_off_tasks_alone(user):
+    one_off = make_task(user, day=date(2026, 5, 10), title="Synthetic one-off")
+    series = make_series(user)
+    one_off.refresh_from_db()
+    assert one_off.series_id is None
+    assert PlannedTask.objects.filter(series=series).count() == 4
+    assert PlannedTask.objects.count() == 5
+
+
+def test_creating_a_series_replays_its_receipt_and_rejects_other_content(user):
+    key = receipts.submission_key(None)
+    values = {
+        "actor": user,
+        "start_date": date(2026, 5, 4),
+        "title": "Synthetic recurring task",
+        "interval": 1,
+        "unit": TaskSeries.Unit.WEEKS,
+        "submission_key": key,
+        "today": date(2026, 5, 6),
+    }
+    first = services.create_series(**values)
+    replay = services.create_series(**values)
+    assert first.replayed is False and replay.replayed is True
+    assert replay.record.pk == first.record.pk
+    assert TaskSeries.objects.count() == 1
+    assert PlannedTask.objects.filter(series=first.record).count() == 4
+    with pytest.raises(services.PlannerConflict, match="different content"):
+        services.create_series(**{**values, "title": "Changed retry"})
+    assert TaskSeries.objects.count() == 1
+
+
+def test_generating_occurrences_twice_creates_no_duplicates(user):
+    series = make_series(user)
+    created = services.ensure_occurrences(actor=user, series=series, through_date=date(2026, 6, 30))
+    assert created == 5  # June 1, 8, 15, 22 and 29; the May rows already exist.
+    again = services.ensure_occurrences(actor=user, series=series, through_date=date(2026, 6, 30))
+    assert again == 0
+    dates = list(PlannedTask.objects.filter(series=series).values_list("planned_date", flat=True))
+    assert len(dates) == len(set(dates)) == 9
+
+
+def test_viewing_a_later_month_generates_only_its_missing_occurrences(user):
+    series = make_series(user)
+    may = {
+        task.planned_date: (task.pk, task.updated_at)
+        for task in PlannedTask.objects.filter(series=series)
+    }
+    services.ensure_month_occurrences(actor=user, year=2026, month=6)
+    occurrences = list(PlannedTask.objects.filter(series=series).order_by("planned_date"))
+    assert [task.planned_date for task in occurrences] == sorted(may) + [
+        date(2026, 6, day) for day in (1, 8, 15, 22, 29)
+    ]
+    # The earlier month's rows are untouched, neither rewritten nor duplicated.
+    for task in occurrences:
+        if task.planned_date in may:
+            assert (task.pk, task.updated_at) == may[task.planned_date]
+    services.ensure_month_occurrences(actor=user, year=2026, month=6)
+    assert PlannedTask.objects.filter(series=series).count() == 9
+
+
+def test_a_series_rejects_links_and_a_planting_start_together(user, garden):
+    with pytest.raises(ValidationError, match="not both"):
+        make_series(
+            user, links=(("planting", garden["planting"].pk, "sowing"),), crop=garden["crop"]
+        )
+    assert not TaskSeries.objects.exists()
+
+
+def test_a_series_planting_link_needs_one_shared_event_kind(user, garden):
+    other = create_planting(
+        actor=user, crop=garden["crop"], start_year=2026, label="Synthetic second batch"
+    ).record
+    with pytest.raises(ValidationError, match="event type for the linked plantings"):
+        make_series(user, links=(("planting", garden["planting"].pk),))
+    with pytest.raises(ValidationError, match="one event type for all linked plantings"):
+        make_series(
+            user,
+            links=(
+                ("planting", garden["planting"].pk, "sowing"),
+                ("planting", other.pk, "transplant"),
+            ),
+        )
+    assert not TaskSeries.objects.exists()
+
+
+def test_a_series_rejects_a_variety_of_another_crop(user, garden):
+    other_crop = create_crop(actor=user, name="Synthetic bean").record
+    foreign = create_variety(actor=user, crop=other_crop, name="Synthetic bean variety").record
+    with pytest.raises(ValidationError, match="variety of the selected crop"):
+        make_series(user, crop=garden["crop"], variety=foreign)
+    assert not TaskSeries.objects.exists()
+
+
+def test_a_series_rejects_an_end_before_its_start_and_two_ends(user):
+    with pytest.raises(ValidationError, match="on or after the start date"):
+        make_series(user, end_date=date(2026, 5, 1))
+    with pytest.raises(ValidationError, match="not both"):
+        make_series(user, end_date=date(2026, 6, 30), end_count=4)
+    with pytest.raises(ValidationError, match="at least 1"):
+        make_series(user, interval=0)
+    assert not TaskSeries.objects.exists()
+
+
+def test_a_series_rejects_a_non_planting_link(user, garden):
+    with pytest.raises(ValidationError, match="only link plantings"):
+        make_series(user, links=(garden["child"],))
+    with pytest.raises(ValidationError, match="only link plantings"):
+        make_series(user, links=(("crop", garden["crop"].pk),))
+    assert not TaskSeries.objects.exists()
+
+
+def test_editing_a_series_rewrites_future_uncompleted_occurrences_in_place(user, garden):
+    other = create_planting(
+        actor=user, crop=garden["crop"], start_year=2026, label="Synthetic second batch"
+    ).record
+    series = make_series(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    completed = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    services.complete_task(
+        actor=user,
+        pk=completed.pk,
+        completed_on=date(2026, 5, 12),
+        expected_updated_at=completed.updated_at,
+    )
+    past = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 4))
+    future_pks = [
+        task.pk
+        for task in PlannedTask.objects.filter(series=series, planned_date__gte=date(2026, 5, 18))
+    ]
+
+    series_edit(
+        user,
+        series,
+        title="Synthetic reworded task",
+        note="Synthetic reworded note",
+        links=(("planting", other.pk, "transplant"),),
+    )
+
+    # Future uncompleted occurrences are rewritten in place: same rows, same dates.
+    rewritten = list(PlannedTask.objects.filter(pk__in=future_pks).order_by("planned_date"))
+    assert [task.planned_date for task in rewritten] == [date(2026, 5, 18), date(2026, 5, 25)]
+    for task in rewritten:
+        assert (task.title, task.note) == ("Synthetic reworded task", "Synthetic reworded note")
+        link = task.links.get()
+        assert (link.planting_id, link.event_kind) == (other.pk, "transplant")
+    # Past and completed occurrences keep their snapshots.
+    past.refresh_from_db()
+    completed.refresh_from_db()
+    assert past.title == "Synthetic recurring task"
+    assert past.links.get().planting_id == garden["planting"].pk
+    assert completed.title == "Synthetic recurring task"
+    assert completed.completed_on == date(2026, 5, 12)
+    assert completed.links.get().planting_id == garden["planting"].pk
+
+
+def test_changing_a_series_rule_replaces_its_future_occurrences(user):
+    series = make_series(user)
+    past = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 4))
+    series_edit(user, series, interval=2, title="Synthetic reworded task")
+    occurrences = list(PlannedTask.objects.filter(series=series).order_by("planned_date"))
+    # Every two weeks from the anchor inside the horizon: May 4 and May 18.
+    assert [task.planned_date for task in occurrences] == [date(2026, 5, 4), date(2026, 5, 18)]
+    # The past occurrence kept its row and snapshot; the new date carries the new content.
+    assert occurrences[0].pk == past.pk
+    assert occurrences[0].title == "Synthetic recurring task"
+    assert occurrences[1].title == "Synthetic reworded task"
+
+
+def test_shortening_a_series_end_keeps_completed_occurrences_past_the_new_end(user):
+    series = make_series(user, end_date=date(2026, 6, 30))
+    completed = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 18))
+    services.complete_task(
+        actor=user,
+        pk=completed.pk,
+        completed_on=date(2026, 5, 19),
+        expected_updated_at=completed.updated_at,
+    )
+    series_edit(user, series, end_date=date(2026, 5, 15), title="Synthetic reworded task")
+    occurrences = list(PlannedTask.objects.filter(series=series).order_by("planned_date"))
+    assert [task.planned_date for task in occurrences] == [
+        date(2026, 5, 4),
+        date(2026, 5, 11),
+        date(2026, 5, 18),
+    ]
+    assert occurrences[0].title == "Synthetic recurring task"
+    assert occurrences[1].title == "Synthetic reworded task"
+    # The completed occurrence beyond the new end is kept with its snapshot.
+    kept = occurrences[2]
+    assert kept.pk == completed.pk
+    assert kept.completed_on == date(2026, 5, 19)
+    assert kept.title == "Synthetic recurring task"
+
+
+def test_switching_a_series_from_links_to_a_planting_start(user, garden):
+    series = make_series(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    future = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 18))
+    past = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 4))
+    series_edit(user, series, links=(), crop=garden["crop"], label="Synthetic succession batch")
+    future.refresh_from_db()
+    assert not future.links.exists()
+    spec = future.planting_start
+    assert (spec.crop_id, spec.label) == (garden["crop"].pk, "Synthetic succession batch")
+    # The past occurrence keeps its link snapshot and gains no spec.
+    past.refresh_from_db()
+    assert past.links.get().planting_id == garden["planting"].pk
+    assert not TaskPlantingStart.objects.filter(task=past).exists()
+
+
+def test_switching_a_series_from_a_planting_start_to_links(user, garden):
+    series = make_series(user, crop=garden["crop"], label="Synthetic succession batch")
+    future = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 18))
+    series_edit(
+        user,
+        series,
+        crop=None,
+        variety=None,
+        area=None,
+        label="",
+        links=(("planting", garden["planting"].pk, "sowing"),),
+    )
+    future.refresh_from_db()
+    assert not TaskPlantingStart.objects.filter(task=future).exists()
+    link = future.links.get()
+    assert (link.planting_id, link.event_kind) == (garden["planting"].pk, "sowing")
+
+
+def test_editing_a_series_with_a_stale_version_is_rejected(user):
+    series = make_series(user)
+    stale = series.updated_at
+    series_edit(user, series, title="Synthetic first edit")
+    with pytest.raises(services.PlannerConflict, match="changed while the form was open"):
+        series_edit(user, series, title="Synthetic second edit", expected_updated_at=stale)
+    assert TaskSeries.objects.get(pk=series.pk).title == "Synthetic first edit"
+
+
+def test_editing_a_series_replays_its_receipt_without_repeating_the_rewrite(user):
+    series = make_series(user)
+    version = series.updated_at
+    key = receipts.submission_key(None)
+    first = series_edit(
+        user,
+        series,
+        title="Synthetic reworded task",
+        submission_key=key,
+        expected_updated_at=version,
+    )
+    assert first.replayed is False
+    future = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 18))
+    rewritten_at = future.updated_at
+    replay = series_edit(
+        user,
+        series,
+        title="Synthetic reworded task",
+        submission_key=key,
+        expected_updated_at=version,
+    )
+    assert replay.replayed is True
+    assert replay.record.pk == series.pk
+    future.refresh_from_db()
+    assert future.updated_at == rewritten_at
+    assert PlannerSubmission.objects.filter(key=key, kind="series").count() == 1
+
+
+def test_deleting_a_series_keeps_past_and_completed_occurrences_as_one_offs(user, garden):
+    series = make_series(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    completed = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    services.complete_task(
+        actor=user,
+        pk=completed.pk,
+        completed_on=date(2026, 5, 12),
+        expected_updated_at=completed.updated_at,
+    )
+    past = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 4))
+    series.refresh_from_db()
+
+    services.delete_series(
+        actor=user, pk=series.pk, expected_updated_at=series.updated_at, today=date(2026, 5, 6)
+    )
+
+    assert not TaskSeries.objects.filter(pk=series.pk).exists()
+    # Future uncompleted occurrences are gone, with their links.
+    assert not PlannedTask.objects.filter(planned_date__gte=date(2026, 5, 18)).exists()
+    # Past and completed occurrences survive as one-off tasks with their snapshots.
+    survivors = list(PlannedTask.objects.order_by("planned_date"))
+    assert [task.planned_date for task in survivors] == [date(2026, 5, 4), date(2026, 5, 11)]
+    assert [task.pk for task in survivors] == [past.pk, completed.pk]
+    for task in survivors:
+        assert task.series_id is None
+        assert task.links.get().planting_id == garden["planting"].pk
+    assert survivors[1].completed_on == date(2026, 5, 12)
+
+
+def test_deleting_a_series_keeps_the_spec_snapshot_on_surviving_occurrences(user, garden):
+    series = make_series(user, crop=garden["crop"], label="Synthetic succession batch")
+    past = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 4))
+    series.refresh_from_db()
+    services.delete_series(
+        actor=user, pk=series.pk, expected_updated_at=series.updated_at, today=date(2026, 5, 6)
+    )
+    past.refresh_from_db()
+    assert past.series_id is None
+    spec = past.planting_start
+    assert (spec.crop_id, spec.label) == (garden["crop"].pk, "Synthetic succession batch")
+    # The deleted future occurrences took their specs with them.
+    assert TaskPlantingStart.objects.count() == 1
+
+
+def test_deleting_a_series_needs_the_current_version(user):
+    series = make_series(user)
+    stale = series.updated_at
+    series_edit(user, series, title="Synthetic reworded task")
+    with pytest.raises(services.PlannerConflict, match="changed while the form was open"):
+        services.delete_series(
+            actor=user, pk=series.pk, expected_updated_at=stale, today=date(2026, 5, 6)
+        )
+    assert TaskSeries.objects.filter(pk=series.pk).exists()
+
+
+def test_ticking_an_occurrence_with_a_spec_starts_a_planting(user, garden):
+    series = make_series(
+        user, crop=garden["crop"], area=garden["child"], label="Synthetic succession batch"
+    )
+    occurrence = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    before = Planting.objects.count()
+
+    result = tick(user, occurrence, day=date(2026, 5, 15))
+
+    occurrence.refresh_from_db()
+    assert occurrence.completed_on == date(2026, 5, 15)
+    planting = occurrence.started_planting
+    assert planting is not None
+    assert Planting.objects.count() == before + 1
+    assert (planting.crop_id, planting.area_id, planting.label) == (
+        garden["crop"].pk,
+        garden["child"].pk,
+        "Synthetic succession batch",
+    )
+    cycle = PlantingCycle.objects.get(pk=planting.cycle_id)
+    assert (cycle.status, cycle.started_on) == (PlantingCycle.Status.ONGOING, date(2026, 5, 15))
+    # The spec outcome is the whole tick; the occurrence carries no links.
+    assert len(result.outcomes) == 1
+    outcome = result.outcomes[0]
+    assert outcome.written and not outcome.failed
+    assert "Synthetic succession batch" in outcome.message
+    assert "planting started on May 15, 2026" in outcome.message
+
+
+def test_a_retried_planting_start_tick_creates_no_second_planting(user, garden):
+    series = make_series(user, crop=garden["crop"], label="Synthetic succession batch")
+    occurrence = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    key = receipts.submission_key(None)
+    values = {
+        "actor": user,
+        "pk": occurrence.pk,
+        "completed_on": date(2026, 5, 15),
+        "submission_key": key,
+        "expected_updated_at": occurrence.updated_at,
+    }
+    first = services.tick_task(**values)
+    replay = services.tick_task(**values)
+    assert first.replayed is False and replay.replayed is True
+    assert Planting.objects.filter(label="Synthetic succession batch").count() == 1
+    assert PlannerSubmission.objects.filter(key=key, kind="tick").count() == 1
+
+
+def test_reticking_a_reopened_spec_occurrence_reports_the_existing_planting(user, garden):
+    series = make_series(user, crop=garden["crop"], label="Synthetic succession batch")
+    occurrence = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    tick(user, occurrence, day=date(2026, 5, 15))
+    occurrence.refresh_from_db()
+    started = occurrence.started_planting_id
+    services.reopen_task(actor=user, pk=occurrence.pk, expected_updated_at=occurrence.updated_at)
+    occurrence.refresh_from_db()
+    assert occurrence.completed_on is None
+    assert occurrence.started_planting_id == started
+
+    result = tick(user, occurrence, day=date(2026, 5, 20))
+
+    assert not result.outcomes[0].written and not result.outcomes[0].failed
+    assert "already started" in result.outcomes[0].message
+    assert "May 15, 2026" in result.outcomes[0].message
+    assert Planting.objects.filter(label="Synthetic succession batch").count() == 1
+
+
+def test_a_failed_planting_start_keeps_no_receipt_and_the_retry_resumes(user, garden, monkeypatch):
+    series = make_series(user, crop=garden["crop"], label="Synthetic succession batch")
+    occurrence = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    key = receipts.submission_key(None)
+    rendered_version = occurrence.updated_at
+    real = services.garden_services.create_planting
+    interrupted = {"raised": False}
+
+    def fail_once(**kwargs):
+        if not interrupted["raised"]:
+            interrupted["raised"] = True
+            raise ValidationError("Synthetic planting refusal.")
+        return real(**kwargs)
+
+    monkeypatch.setattr(services.garden_services, "create_planting", fail_once)
+    values = {
+        "actor": user,
+        "pk": occurrence.pk,
+        "completed_on": date(2026, 5, 15),
+        "submission_key": key,
+        "expected_updated_at": rendered_version,
+    }
+    first = services.tick_task(**values)
+    assert first.outcomes[0].failed
+    assert "Synthetic planting refusal." in first.outcomes[0].message
+    assert not PlannerSubmission.objects.filter(key=key, kind="tick").exists()
+    occurrence.refresh_from_db()
+    assert occurrence.completed_on == date(2026, 5, 15)
+    assert occurrence.started_planting_id is None
+    assert not Planting.objects.filter(label="Synthetic succession batch").exists()
+
+    # The same submission resumes: the derived key creates the planting exactly once.
+    monkeypatch.setattr(services.garden_services, "create_planting", real)
+    retry = services.tick_task(**values)
+    assert retry.outcomes[0].written
+    occurrence.refresh_from_db()
+    assert occurrence.started_planting_id is not None
+    assert Planting.objects.filter(label="Synthetic succession batch").count() == 1
+    assert PlannerSubmission.objects.filter(key=key, kind="tick").count() == 1
+
+
+def test_an_occurrence_with_both_a_spec_and_links_starts_the_planting_only(user, garden):
+    """The service rejects this state; a hand-built row still ticks one branch only."""
+    task = make_task(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    with transaction.atomic(), validated_write():
+        TaskPlantingStart(
+            task=task, crop=garden["crop"], area=garden["child"], label="Synthetic defensive batch"
+        ).save()
+
+    result = tick(user, task, day=date(2026, 5, 15))
+
+    task.refresh_from_db()
+    assert task.started_planting_id is not None
+    assert Planting.objects.filter(label="Synthetic defensive batch").count() == 1
+    # The spec branch ran instead of link processing: no event on the linked planting.
+    assert not PlantingEvent.objects.filter(planting=garden["planting"]).exists()
+    assert len(result.outcomes) == 1
+    assert result.outcomes[0].written
+
+
+def test_ticking_a_series_occurrence_with_links_still_records_the_event(user, garden):
+    series = make_series(user, links=(("planting", garden["planting"].pk, "sowing"),))
+    occurrence = PlannedTask.objects.get(series=series, planned_date=date(2026, 5, 11))
+    result = tick(user, occurrence, day=date(2026, 5, 15))
+    event = PlantingEvent.objects.get(planting=garden["planting"])
+    assert (event.kind, event.actual_date) == ("sowing", date(2026, 5, 15))
+    assert result.outcomes[0].written
+    assert "event recorded on May 15, 2026" in result.outcomes[0].message
+    occurrence.refresh_from_db()
+    assert occurrence.started_planting_id is None
+
+
+# --- One-off tasks carrying a planting-start spec ---
+
+
+def make_spec_task(user, *, day=date(2026, 5, 10), title="Synthetic task", **spec):
+    """A one-off task carrying a planting-start spec."""
+    return services.create_task(actor=user, planned_date=day, title=title, **spec).task
+
+
+def edit_task_form(user, task, **overrides):
+    """Resubmit a one-off task the way its form would, with the changes in ``overrides``."""
+    task.refresh_from_db()
+    values = {
+        "actor": user,
+        "pk": task.pk,
+        "planned_date": task.planned_date,
+        "title": task.title,
+        "note": task.note,
+        "expected_updated_at": task.updated_at,
+    }
+    values.update(overrides)
+    return services.edit_task(**values)
+
+
+def test_creating_a_task_with_a_spec_writes_the_planting_start_row(user, garden):
+    variety = create_variety(actor=user, crop=garden["crop"], name="Synthetic variety").record
+    task = make_spec_task(
+        user,
+        crop=garden["crop"],
+        variety=variety,
+        area=garden["child"],
+        label="Synthetic one-off batch",
+    )
+    spec = task.planting_start
+    assert (spec.crop_id, spec.variety_id, spec.area_id) == (
+        garden["crop"].pk,
+        variety.pk,
+        garden["child"].pk,
+    )
+    assert spec.label == "Synthetic one-off batch"
+    assert not task.links.exists()
+    assert TaskPlantingStart.objects.count() == 1
+
+
+def test_ticking_a_task_with_a_spec_starts_a_planting(user, garden):
+    task = make_spec_task(
+        user, crop=garden["crop"], area=garden["child"], label="Synthetic one-off batch"
+    )
+    before = Planting.objects.count()
+
+    result = tick(user, task, day=date(2026, 5, 15))
+
+    task.refresh_from_db()
+    assert task.completed_on == date(2026, 5, 15)
+    planting = task.started_planting
+    assert planting is not None
+    assert Planting.objects.count() == before + 1
+    assert (planting.crop_id, planting.area_id, planting.label) == (
+        garden["crop"].pk,
+        garden["child"].pk,
+        "Synthetic one-off batch",
+    )
+    cycle = PlantingCycle.objects.get(pk=planting.cycle_id)
+    assert (cycle.status, cycle.started_on) == (PlantingCycle.Status.ONGOING, date(2026, 5, 15))
+    assert len(result.outcomes) == 1
+    outcome = result.outcomes[0]
+    assert outcome.written and not outcome.failed
+    assert "Synthetic one-off batch" in outcome.message
+    assert "planting started on May 15, 2026" in outcome.message
+
+
+def test_a_retried_spec_task_tick_creates_no_second_planting(user, garden):
+    task = make_spec_task(user, crop=garden["crop"], label="Synthetic one-off batch")
+    key = receipts.submission_key(None)
+    values = {
+        "actor": user,
+        "pk": task.pk,
+        "completed_on": date(2026, 5, 15),
+        "submission_key": key,
+        "expected_updated_at": task.updated_at,
+    }
+    first = services.tick_task(**values)
+    replay = services.tick_task(**values)
+    assert first.replayed is False and replay.replayed is True
+    assert Planting.objects.filter(label="Synthetic one-off batch").count() == 1
+    assert PlannerSubmission.objects.filter(key=key, kind="tick").count() == 1
+
+
+def test_reticking_a_reopened_spec_task_reports_the_existing_planting(user, garden):
+    task = make_spec_task(user, crop=garden["crop"], label="Synthetic one-off batch")
+    tick(user, task, day=date(2026, 5, 15))
+    task.refresh_from_db()
+    started = task.started_planting_id
+    services.reopen_task(actor=user, pk=task.pk, expected_updated_at=task.updated_at)
+    task.refresh_from_db()
+    assert task.completed_on is None
+    assert task.started_planting_id == started
+
+    result = tick(user, task, day=date(2026, 5, 20))
+
+    assert not result.outcomes[0].written and not result.outcomes[0].failed
+    assert "already started" in result.outcomes[0].message
+    assert "May 15, 2026" in result.outcomes[0].message
+    assert Planting.objects.filter(label="Synthetic one-off batch").count() == 1
+
+
+def test_a_task_rejects_links_and_a_spec_together(user, garden):
+    with pytest.raises(ValidationError, match="not both"):
+        services.create_task(
+            actor=user,
+            planned_date=date(2026, 5, 10),
+            title="Synthetic task",
+            links=(("planting", garden["planting"].pk, "sowing"),),
+            crop=garden["crop"],
+        )
+    assert not PlannedTask.objects.exists()
+
+
+def test_a_task_rejects_a_variety_of_another_crop(user, garden):
+    other_crop = create_crop(actor=user, name="Synthetic bean").record
+    foreign = create_variety(actor=user, crop=other_crop, name="Synthetic bean variety").record
+    with pytest.raises(ValidationError, match="variety of the selected crop"):
+        services.create_task(
+            actor=user,
+            planned_date=date(2026, 5, 10),
+            title="Synthetic task",
+            crop=garden["crop"],
+            variety=foreign,
+        )
+    assert not PlannedTask.objects.exists()
+
+
+def test_a_task_rejects_a_variety_without_a_crop(user, garden):
+    variety = create_variety(actor=user, crop=garden["crop"], name="Synthetic variety").record
+    with pytest.raises(ValidationError, match="variety of the selected crop"):
+        services.create_task(
+            actor=user,
+            planned_date=date(2026, 5, 10),
+            title="Synthetic task",
+            variety=variety,
+        )
+    assert not PlannedTask.objects.exists()
+
+
+def test_editing_a_task_replaces_its_spec(user, garden):
+    other_crop = create_crop(actor=user, name="Synthetic bean").record
+    task = make_spec_task(user, crop=garden["crop"], label="Synthetic first batch")
+    edit_task_form(user, task, crop=other_crop, label="Synthetic second batch")
+    # The submission replaces the row rather than adding a second one.
+    spec = TaskPlantingStart.objects.get(task_id=task.pk)
+    assert (spec.crop_id, spec.variety_id, spec.area_id, spec.label) == (
+        other_crop.pk,
+        None,
+        None,
+        "Synthetic second batch",
+    )
+    assert TaskPlantingStart.objects.count() == 1
+
+
+def test_editing_a_task_with_a_null_crop_clears_its_spec(user, garden):
+    task = make_spec_task(user, crop=garden["crop"], label="Synthetic one-off batch")
+    edit_task_form(user, task, crop=None)
+    assert not TaskPlantingStart.objects.filter(task_id=task.pk).exists()
+
+
+def test_editing_a_task_keeps_a_previously_associated_archived_crop(user, garden):
+    task = make_spec_task(user, crop=garden["crop"], label="Synthetic one-off batch")
+    archive_crop(actor=user, pk=garden["crop"].pk)
+    edit_task_form(user, task, crop=garden["crop"], label="Synthetic one-off batch")
+    spec = TaskPlantingStart.objects.get(task_id=task.pk)
+    assert (spec.crop_id, spec.label) == (garden["crop"].pk, "Synthetic one-off batch")
+
+
+def test_creating_a_spec_task_replays_its_receipt_and_rejects_other_spec_content(user, garden):
+    key = receipts.submission_key(None)
+    values = {
+        "actor": user,
+        "planned_date": date(2026, 5, 10),
+        "title": "Synthetic task",
+        "crop": garden["crop"],
+        "label": "Synthetic one-off batch",
+        "submission_key": key,
+    }
+    first = services.create_task(**values)
+    replay = services.create_task(**values)
+    assert first.replayed is False and replay.replayed is True
+    assert replay.task.pk == first.task.pk
+    assert PlannedTask.objects.count() == 1
+    assert TaskPlantingStart.objects.count() == 1
+    with pytest.raises(services.PlannerConflict, match="different content"):
+        services.create_task(**{**values, "label": "Synthetic changed batch"})
+    assert PlannedTask.objects.count() == 1
+    assert TaskPlantingStart.objects.count() == 1
+
+
+def test_completing_and_reopening_a_task_leave_its_spec_untouched(user, garden):
+    variety = create_variety(actor=user, crop=garden["crop"], name="Synthetic variety").record
+    task = make_spec_task(
+        user,
+        crop=garden["crop"],
+        variety=variety,
+        area=garden["child"],
+        label="Synthetic one-off batch",
+    )
+
+    def spec_values():
+        row = TaskPlantingStart.objects.get(task_id=task.pk)
+        return (row.crop_id, row.variety_id, row.area_id, row.label)
+
+    expected = (garden["crop"].pk, variety.pk, garden["child"].pk, "Synthetic one-off batch")
+    assert spec_values() == expected
+    services.complete_task(
+        actor=user,
+        pk=task.pk,
+        completed_on=date(2026, 5, 12),
+        expected_updated_at=task.updated_at,
+    )
+    assert spec_values() == expected
+    task.refresh_from_db()
+    services.reopen_task(actor=user, pk=task.pk, expected_updated_at=task.updated_at)
+    assert spec_values() == expected
+    assert TaskPlantingStart.objects.count() == 1

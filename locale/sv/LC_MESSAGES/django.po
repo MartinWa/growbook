@@ -2989,3 +2989,171 @@ msgid ""
 msgstr ""
 "En bockning är slutgiltig: den slutför uppgiften och registrerar den valda händelsen "
 "på varje länkad odling. Om du återöppnar uppgiften rensas bara dagen då den blev klar."
+
+msgid "Repeats"
+msgstr "Upprepas"
+
+msgid "Never"
+msgstr "Aldrig"
+
+msgid "Every N days"
+msgstr "Var N:e dag"
+
+msgid "Every N weeks"
+msgstr "Var N:e vecka"
+
+msgid "Every N months"
+msgstr "Var N:e månad"
+
+msgid "Repeat interval"
+msgstr "Upprepningsintervall"
+
+msgid "Repeat end date"
+msgstr "Slutdatum för upprepning"
+
+msgid "Repeat end count"
+msgstr "Antal förekomster"
+
+msgid "When ticked"
+msgstr "Vid bockning"
+
+msgid "Record events on the linked plantings"
+msgstr "Registrera händelser på de länkade odlingarna"
+
+msgid ""
+"A task either records events on its linked plantings or starts a new "
+"planting, never both."
+msgstr ""
+"En uppgift registrerar antingen händelser på sina länkade odlingar eller "
+"startar en ny odling, aldrig båda."
+
+msgid "Enter how often the task repeats."
+msgstr "Ange hur ofta uppgiften upprepas."
+
+msgid "Set an end date or an end count, not both."
+msgstr "Ange ett slutdatum eller ett antal, inte båda."
+
+msgid "Choose an end date on or after the planned date."
+msgstr "Välj ett slutdatum som infaller på eller efter det planerade datumet."
+
+msgid "Choose a crop for the planting to start."
+msgstr "Välj en gröda för odlingen som ska startas."
+
+msgid "Choose linked plantings or a planting to start, not both."
+msgstr "Välj länkade odlingar eller en odling att starta, inte båda."
+
+msgid "Days"
+msgstr "Dagar"
+
+msgid "Weeks"
+msgstr "Veckor"
+
+msgid "Months"
+msgstr "Månader"
+
+msgid "Interval"
+msgstr "Intervall"
+
+msgid "Unit"
+msgstr "Enhet"
+
+msgid "End date"
+msgstr "Slutdatum"
+
+msgid "End count"
+msgstr "Antal förekomster"
+
+msgid "Task series"
+msgstr "Uppgiftsupprepning"
+
+msgid "Enter a title or a note."
+msgstr "Ange en rubrik eller en anteckning."
+
+msgid "Started planting"
+msgstr "Startad odling"
+
+msgid "Task planting start"
+msgstr "Odlingsstart från uppgift"
+
+msgid "Task planting starts"
+msgstr "Odlingsstarter från uppgifter"
+
+msgid ""
+"%(label)s: a planting was already started on %(date)s, so nothing was "
+"recorded."
+msgstr ""
+"%(label)s: en odling startades redan %(date)s, så inget registrerades."
+
+msgid "%(label)s: planting started on %(date)s."
+msgstr "%(label)s: odlingen startades %(date)s."
+
+msgid "A series can only link plantings."
+msgstr "En upprepning kan bara länka odlingar."
+
+msgid "Choose a valid series."
+msgstr "Välj en giltig upprepning."
+
+msgid "Choose a valid unit."
+msgstr "Välj en giltig enhet."
+
+msgid "Choose an end date on or after the start date."
+msgstr "Välj ett slutdatum som infaller på eller efter startdatumet."
+
+msgid "Choose one event type for all linked plantings."
+msgstr "Välj en händelsetyp för alla länkade odlingar."
+
+msgid "Enter a whole number of at least 1."
+msgstr "Ange ett heltal på minst 1."
+
+msgid "This series no longer exists. Reload the calendar."
+msgstr "Upprepningen finns inte längre. Ladda om kalendern."
+
+msgid ""
+"This series changed while the form was open. Reload it before saving again."
+msgstr ""
+"Upprepningen ändrades medan formuläret var öppet. Ladda om den innan du "
+"sparar igen."
+
+msgid "A repeat is set when the task is created."
+msgstr "En upprepning anges när uppgiften skapas."
+
+msgid "To stop the repeat, delete the task instead."
+msgstr "Stoppa upprepningen genom att ta bort uppgiften i stället."
+
+msgid "Repeat already saved."
+msgstr "Upprepningen är redan sparad."
+
+msgid "Repeat saved."
+msgstr "Upprepningen sparad."
+
+msgid "Repeat deleted."
+msgstr "Upprepningen borttagen."
+
+msgid "The calendar could not be loaded. Reload the page and try again."
+msgstr "Kalendern kunde inte läsas in. Ladda om sidan och försök igen."
+
+msgid "Reload the calendar"
+msgstr "Ladda om kalendern"
+
+msgid ""
+"This task is part of a repeat. Deleting removes the repeat and its future "
+"unfinished tasks. Past and finished tasks are kept."
+msgstr ""
+"Den här uppgiften ingår i en upprepning. Borttagning tar bort upprepningen "
+"och dess framtida oavklarade uppgifter. Tidigare och avklarade uppgifter "
+"behålls."
+
+msgid "Repeats every %(n)s day"
+msgid_plural "Repeats every %(n)s days"
+msgstr[0] "Upprepas var %(n)s:e dag"
+msgstr[1] "Upprepas var %(n)s:e dag"
+
+msgid "Repeats every %(n)s week"
+msgid_plural "Repeats every %(n)s weeks"
+msgstr[0] "Upprepas var %(n)s:e vecka"
+msgstr[1] "Upprepas var %(n)s:e vecka"
+
+msgid "Repeats every %(n)s month"
+msgid_plural "Repeats every %(n)s months"
+msgstr[0] "Upprepas var %(n)s:e månad"
+msgstr[1] "Upprepas var %(n)s:e månad"

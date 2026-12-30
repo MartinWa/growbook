@@ -1,7 +1,7 @@
 """Calendar task writes over HTTP: forms, receipts and permissions."""
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
@@ -24,8 +24,8 @@ from garden.services import (
     transition_cycle,
 )
 from planner import services
-from planner.models import PlannedTask
-from planner.queries import month_items
+from planner.models import PlannedTask, TaskPlantingStart, TaskSeries
+from planner.queries import month_bounds, month_items
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1024,3 +1024,493 @@ def test_a_tick_whose_linked_event_was_edited_is_offered_again(client, user, gar
     # The note the reader saved survives, and the day reaches the event once.
     assert (event.actual_date, event.note) == (date(2026, 6, 3), "Edited meanwhile")
     assert PlannedTask.objects.get(pk=task.pk).completed_on == date(2026, 6, 3)
+
+
+# --- Repeats and planting-start tasks over HTTP ---
+
+
+def next_month_day(today):
+    """The first day of the month after ``today``'s."""
+    return (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+
+
+def test_a_repeating_task_save_creates_the_series_and_its_occurrences(client, user):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(planned_date="2026-05-12", repeat_unit="weeks", repeat_interval="2"),
+    )
+    assert response.status_code == 302
+    # A new repeat returns to the month of its anchor date.
+    assert response["Location"] == "/calendar/2026/5/"
+    series = TaskSeries.objects.get()
+    assert (series.start_date, series.interval, series.unit) == (date(2026, 5, 12), 2, "weeks")
+    occurrences = [
+        task.planned_date
+        for task in PlannedTask.objects.filter(series=series).order_by("planned_date")
+    ]
+    # The anchor month always holds the first two occurrences, whatever today is.
+    assert [day for day in occurrences if (day.year, day.month) == (2026, 5)] == [
+        date(2026, 5, 12),
+        date(2026, 5, 26),
+    ]
+    # Generation ran through the horizon: the end of the month of the later of start and today.
+    today = timezone.localdate()
+    anchor = max(series.start_date, today)
+    horizon = month_bounds(anchor.year, anchor.month)[1]
+    assert occurrences == services.occurrence_dates(series, horizon)
+    page = client.get(response["Location"])
+    assert page.status_code == 200
+    assert "Repeat saved." in page.text
+
+
+def test_a_retried_repeat_save_returns_the_same_series(client, user):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    url = reverse("planner:task-new", args=[2026, 5])
+    payload = task_payload(planned_date="2026-05-12", repeat_unit="weeks", repeat_interval="2")
+    first = client.post(url, payload)
+    assert first.status_code == 302
+    # The same submission again, this time over HTMX: the receipt replays, not a second series.
+    replay = client.post(url, payload, HTTP_HX_REQUEST="true")
+    assert replay.status_code == 204
+    assert replay["HX-Redirect"] == "/calendar/2026/5/"
+    assert replay["X-Growbook-Saved-Key"] == payload["submission_key"]
+    assert TaskSeries.objects.count() == 1
+    page = client.get(replay["HX-Redirect"])
+    assert "Repeat already saved." in page.text
+
+
+def test_a_task_with_a_planting_start_spec_is_created_from_the_form(client, user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    client.force_login(user)
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(
+            when_ticked="planting",
+            start_crop=str(garden.crop.pk),
+            start_variety=str(variety.pk),
+            start_area=str(garden.area.pk),
+            start_label="Synthetic succession",
+        ),
+    )
+    assert response.status_code == 302
+    task = PlannedTask.objects.get()
+    spec = TaskPlantingStart.objects.get(task_id=task.pk)
+    assert (spec.crop_id, spec.variety_id, spec.area_id, spec.label) == (
+        garden.crop.pk,
+        variety.pk,
+        garden.area.pk,
+        "Synthetic succession",
+    )
+    assert not task.links.exists()
+
+
+def test_ticking_a_planting_start_task_starts_the_planting_and_names_it(client, user, garden):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    created = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(
+            when_ticked="planting",
+            start_crop=str(garden.crop.pk),
+            start_label="Synthetic succession",
+        ),
+    )
+    assert created.status_code == 302
+    task = PlannedTask.objects.get()
+    response = client.post(
+        reverse("planner:task-complete", args=[task.pk]),
+        {
+            "submission_key": str(uuid4()),
+            "expected_updated_at": task.updated_at.isoformat(),
+            "completed_on": "2026-05-15",
+        },
+    )
+    assert response.status_code == 302
+    task.refresh_from_db()
+    assert task.completed_on == date(2026, 5, 15)
+    planting = task.started_planting
+    assert planting is not None
+    assert planting.label == "Synthetic succession"
+    cycle = PlantingCycle.objects.get(pk=planting.cycle_id)
+    assert (cycle.status, cycle.started_on) == (PlantingCycle.Status.ONGOING, date(2026, 5, 15))
+    # The tick's report names the planting it started.
+    page = client.get(response.url)
+    assert "Task done." in page.text
+    assert "planting started on May 15, 2026" in page.text
+    assert "Synthetic succession" in page.text
+    # The opened panel links the started planting for traceability.
+    panel = client.get(reverse("planner:month", args=[2026, 5]) + f"?item=task-{task.pk}")
+    assert panel.status_code == 200
+    assert "Started planting" in panel.text
+    assert planting.get_absolute_url() in panel.text
+    assert "Synthetic succession" in panel.text
+
+
+def test_a_task_form_refuses_links_and_a_planting_start_together(client, user, garden):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(
+            plantings=[f"planting-{garden.planting.pk}"],
+            event_kind="sowing",
+            when_ticked="planting",
+            start_crop=str(garden.crop.pk),
+        ),
+    )
+    assert response.status_code == 422
+    assert b"Choose linked plantings or a planting to start, not both." in response.content
+    assert not PlannedTask.objects.exists()
+
+
+def test_a_repeat_with_an_end_date_and_an_end_count_is_refused(client, user):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(
+            repeat_unit="weeks",
+            repeat_interval="1",
+            repeat_end_date="2026-06-30",
+            repeat_end_count="3",
+        ),
+    )
+    assert response.status_code == 422
+    assert b"Set an end date or an end count, not both." in response.content
+    assert not TaskSeries.objects.exists()
+    assert not PlannedTask.objects.exists()
+
+
+def test_a_one_off_task_cannot_grow_a_repeat_on_edit(client, user):
+    task = services.create_task(
+        actor=user, planned_date=date(2026, 5, 10), title="Synthetic task"
+    ).task
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-edit", args=[task.pk]),
+        task_payload(
+            planned_date="2026-05-10",
+            repeat_unit="weeks",
+            repeat_interval="2",
+            expected_updated_at=task.updated_at.isoformat(),
+        ),
+    )
+    assert response.status_code == 422
+    assert b"A repeat is set when the task is created." in response.content
+    task.refresh_from_db()
+    assert task.title == "Synthetic task"
+    assert not TaskSeries.objects.exists()
+
+
+def test_a_planting_start_without_a_crop_is_refused(client, user):
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.post(
+        reverse("planner:task-new", args=[2026, 5]),
+        task_payload(when_ticked="planting"),
+    )
+    assert response.status_code == 422
+    assert b"Choose a crop for the planting to start." in response.content
+    assert not PlannedTask.objects.exists()
+
+
+def test_the_edit_form_of_an_occurrence_is_prefilled_from_its_series(client, user):
+    today = timezone.localdate()
+    series = services.create_series(
+        actor=user,
+        start_date=today - timedelta(days=21),
+        title="Synthetic repeat",
+        interval=2,
+        unit=TaskSeries.Unit.WEEKS,
+        today=today,
+    ).record
+    occurrence = PlannedTask.objects.filter(series=series).order_by("planned_date").first()
+    client.force_login(user)
+    page = client.get(reverse("planner:task-edit", args=[occurrence.pk]))
+    assert page.status_code == 200
+    content = page.content.decode()
+    assert 'name="repeat_unit"' in content
+    assert '<option value="weeks" selected>' in content
+    assert 'name="repeat_interval"' in content
+    # The form edits the whole repeat: its fields and version token are the series' own.
+    form = page.context["form"]
+    assert form.initial["repeat_unit"] == "weeks"
+    assert form.initial["repeat_interval"] == 2
+    assert form.initial["planned_date"] == series.start_date
+    assert form.initial["title"] == "Synthetic repeat"
+    assert form.initial["expected_updated_at"] == series.updated_at
+
+
+def test_editing_an_occurrence_rewrites_its_repeat_and_rejects_a_stale_version(client, user):
+    today = timezone.localdate()
+    start = today - timedelta(days=21)
+    series = services.create_series(
+        actor=user,
+        start_date=start,
+        title="Synthetic repeat",
+        interval=1,
+        unit=TaskSeries.Unit.WEEKS,
+        today=today,
+    ).record
+    # Occurrences beyond the creation horizon exist too, so future rows are guaranteed.
+    following = next_month_day(today)
+    services.ensure_occurrences(
+        actor=user, series=series, through_date=month_bounds(following.year, following.month)[1]
+    )
+    done = PlannedTask.objects.get(series=series, planned_date=today)
+    services.complete_task(
+        actor=user, pk=done.pk, completed_on=today, expected_updated_at=done.updated_at
+    )
+    occurrences = list(PlannedTask.objects.filter(series=series).order_by("planned_date"))
+    opened = next(task for task in occurrences if task.planned_date > today)
+    series.refresh_from_db()
+    version = series.updated_at
+    client.force_login(user)
+    url = reverse("planner:task-edit", args=[opened.pk])
+    payload = {
+        "submission_key": str(uuid4()),
+        "planned_date": series.start_date.isoformat(),
+        "title": "Synthetic reworded repeat",
+        "note": "",
+        "repeat_unit": "weeks",
+        "repeat_interval": "1",
+        "when_ticked": "events",
+        "expected_updated_at": version.isoformat(),
+    }
+    response = client.post(url, payload)
+    assert response.status_code == 302
+    assert response["Location"] == reverse(
+        "planner:month", args=[opened.planned_date.year, opened.planned_date.month]
+    )
+    # A content edit rewrites the future uncompleted occurrences in place; the past
+    # occurrences and the finished one keep their snapshots.
+    for task in PlannedTask.objects.filter(series=series):
+        expected = "Synthetic reworded repeat" if task.planned_date > today else "Synthetic repeat"
+        assert task.title == expected
+    done.refresh_from_db()
+    assert done.completed_on == today
+    # The same form sent with the version it was rendered from before the edit conflicts.
+    stale = client.post(
+        url,
+        {
+            **payload,
+            "submission_key": str(uuid4()),
+            "title": "Synthetic stale edit",
+            "expected_updated_at": version.isoformat(),
+        },
+    )
+    assert stale.status_code == 409
+    series.refresh_from_db()
+    assert series.title == "Synthetic reworded repeat"
+
+
+def test_the_edit_form_prefills_a_tasks_planting_start_spec(client, user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic task",
+        crop=garden.crop,
+        variety=variety,
+        area=garden.area,
+        label="Synthetic one-off batch",
+    ).task
+    client.force_login(user)
+    page = client.get(reverse("planner:task-edit", args=[task.pk]))
+    assert page.status_code == 200
+    content = page.content.decode()
+    assert '<option value="planting" selected>' in content
+    assert f'<option value="{garden.crop.pk}" selected>' in content
+    assert 'value="Synthetic one-off batch"' in content
+    form = page.context["form"]
+    assert form.initial["when_ticked"] == "planting"
+    assert form.initial["start_crop"] == garden.crop.pk
+    assert form.initial["start_variety"] == variety.pk
+    assert form.initial["start_area"] == garden.area.pk
+    assert form.initial["start_label"] == "Synthetic one-off batch"
+
+
+def test_editing_a_spec_task_keeps_or_clears_its_spec(client, user, garden):
+    variety = create_variety(actor=user, crop=garden.crop, name="Synthetic variety").record
+    task = services.create_task(
+        actor=user,
+        planned_date=date(2026, 5, 10),
+        title="Synthetic task",
+        crop=garden.crop,
+        variety=variety,
+        area=garden.area,
+        label="Synthetic one-off batch",
+    ).task
+    client.force_login(user)
+    url = reverse("planner:task-edit", args=[task.pk])
+    # An unrelated edit that returns the same spec values keeps the spec row.
+    kept = client.post(
+        url,
+        {
+            "submission_key": str(uuid4()),
+            "planned_date": "2026-05-10",
+            "title": "Synthetic reworded task",
+            "note": "",
+            "when_ticked": "planting",
+            "start_crop": str(garden.crop.pk),
+            "start_variety": str(variety.pk),
+            "start_area": str(garden.area.pk),
+            "start_label": "Synthetic one-off batch",
+            "expected_updated_at": task.updated_at.isoformat(),
+        },
+    )
+    assert kept.status_code == 302
+    task.refresh_from_db()
+    assert task.title == "Synthetic reworded task"
+    spec = TaskPlantingStart.objects.get(task_id=task.pk)
+    assert (spec.crop_id, spec.variety_id, spec.area_id, spec.label) == (
+        garden.crop.pk,
+        variety.pk,
+        garden.area.pk,
+        "Synthetic one-off batch",
+    )
+    assert TaskPlantingStart.objects.count() == 1
+    # Switching the mode to events with empty start fields clears the spec row.
+    cleared = client.post(
+        url,
+        {
+            "submission_key": str(uuid4()),
+            "planned_date": "2026-05-10",
+            "title": "Synthetic reworded task",
+            "note": "",
+            "when_ticked": "events",
+            "expected_updated_at": task.updated_at.isoformat(),
+        },
+    )
+    assert cleared.status_code == 302
+    assert not TaskPlantingStart.objects.filter(task_id=task.pk).exists()
+
+
+def test_a_month_view_generates_its_occurrences_on_read(client, user):
+    today = timezone.localdate()
+    anchor = today.replace(day=1)
+    series = services.create_series(
+        actor=user,
+        start_date=anchor,
+        title="Synthetic read repeat",
+        interval=1,
+        unit=TaskSeries.Unit.WEEKS,
+        today=today,
+    ).record
+    following = next_month_day(today)
+    following_last = month_bounds(following.year, following.month)[1]
+    # Creation generated through this month only; the next month has no rows yet.
+    assert not PlannedTask.objects.filter(series=series, planned_date__gte=following).exists()
+    client.force_login(user)
+    # A month before the anchor generates nothing: the series has not started there.
+    previous = anchor - timedelta(days=1)
+    before = client.get(reverse("planner:month", args=[previous.year, previous.month]))
+    assert before.status_code == 200
+    assert not PlannedTask.objects.filter(series=series, planned_date__lt=anchor).exists()
+    # Viewing the next month generates exactly its own missing occurrences.
+    response = client.get(reverse("planner:month", args=[following.year, following.month]))
+    assert response.status_code == 200
+    generated = [
+        task.planned_date
+        for task in PlannedTask.objects.filter(series=series, planned_date__gte=following).order_by(
+            "planned_date"
+        )
+    ]
+    assert generated
+    assert all(following <= day <= following_last for day in generated)
+    assert "Synthetic read repeat" in response.text
+
+
+def test_a_locked_database_on_a_month_read_offers_a_retry(client, user, monkeypatch):
+    def locked(**kwargs):
+        raise OperationalError("synthetic locked database")
+
+    monkeypatch.setattr(services, "ensure_month_occurrences", locked)
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    response = client.get(reverse("planner:month", args=[2026, 5]))
+    assert response.status_code == 503
+    assert b"The calendar could not be loaded." in response.content
+    assert b"Reload the calendar" in response.content
+    assert b'href="/calendar/2026/5/"' in response.content
+
+
+def test_deleting_an_occurrence_deletes_its_whole_repeat(client, user):
+    today = timezone.localdate()
+    start = today - timedelta(days=14)
+    series = services.create_series(
+        actor=user,
+        start_date=start,
+        title="Synthetic repeat",
+        interval=1,
+        unit=TaskSeries.Unit.WEEKS,
+        today=today,
+    ).record
+    following = next_month_day(today)
+    services.ensure_occurrences(
+        actor=user, series=series, through_date=month_bounds(following.year, following.month)[1]
+    )
+    done = PlannedTask.objects.get(series=series, planned_date=today)
+    services.complete_task(
+        actor=user, pk=done.pk, completed_on=today, expected_updated_at=done.updated_at
+    )
+    occurrences = list(PlannedTask.objects.filter(series=series).order_by("planned_date"))
+    opened = next(task for task in occurrences if task.planned_date > today)
+    series.refresh_from_db()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    url = reverse("planner:task-delete", args=[opened.pk])
+    page = client.get(url)
+    assert page.status_code == 200
+    assert (
+        b"This task is part of a repeat. Deleting removes the repeat and its future "
+        b"unfinished tasks. Past and finished tasks are kept." in page.content
+    )
+    response = client.post(
+        url, {"expected_updated_at": series.updated_at.isoformat(), "confirm": "on"}
+    )
+    assert response.status_code == 302
+    assert response["Location"] == reverse(
+        "planner:month", args=[opened.planned_date.year, opened.planned_date.month]
+    )
+    assert "Repeat deleted." in client.get(response["Location"]).text
+    assert not TaskSeries.objects.filter(pk=series.pk).exists()
+    # Future unfinished occurrences are gone; past and finished ones stay as one-offs.
+    survivors = list(
+        PlannedTask.objects.filter(pk__in=[task.pk for task in occurrences]).order_by(
+            "planned_date"
+        )
+    )
+    assert [task.planned_date for task in survivors] == [
+        start,
+        start + timedelta(days=7),
+        today,
+    ]
+    for task in survivors:
+        assert task.series_id is None
+    assert survivors[-1].completed_on == today
+
+
+def test_the_panel_names_the_repeat_an_occurrence_belongs_to(client, user):
+    today = timezone.localdate()
+    series = services.create_series(
+        actor=user,
+        start_date=today - timedelta(days=14),
+        title="Synthetic repeat",
+        interval=2,
+        unit=TaskSeries.Unit.WEEKS,
+        today=today,
+    ).record
+    occurrence = PlannedTask.objects.filter(series=series).order_by("planned_date").first()
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    page = client.get(
+        reverse("planner:month", args=[occurrence.planned_date.year, occurrence.planned_date.month])
+        + f"?item=task-{occurrence.pk}"
+    )
+    assert page.status_code == 200
+    assert "Repeats every 2 weeks" in page.text

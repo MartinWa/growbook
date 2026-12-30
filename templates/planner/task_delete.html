@@ -5,6 +5,7 @@
 <section class="panel register-form-panel">
   <h1>{% translate 'Delete task' %}: {{ task }}</h1>
   <p>{% translate 'This permanently removes the task. Linked records and diary entries are kept.' %}</p>
+  {% if repeat %}<p>{% translate 'This task is part of a repeat. Deleting removes the repeat and its future unfinished tasks. Past and finished tasks are kept.' %}</p>{% endif %}
   <form method="post">
     {% csrf_token %}
     <div role="alert">{% include 'planner/form_errors.html' %}</div>
