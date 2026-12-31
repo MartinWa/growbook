@@ -298,6 +298,14 @@ class TaskForm(forms.Form):
             self.initial["plantings"] = [f"planting-{pk}" for pk in sorted(selected)]
         self.fields["plantings"].choices = planting_choices(selected)
         self.fields["start_area"].paths = area_paths(list(GrowingArea.objects.all()))
+        if not self.is_bound:
+            # Filter initial choices only; bound submissions keep the receipt-first path.
+            current_area_id = spec.area_id if spec is not None else None
+            if series is not None:
+                current_area_id = series.area_id
+            self.fields["start_area"].queryset = GrowingArea.objects.filter(
+                Q(is_archived=False, children__isnull=True) | Q(pk=current_area_id)
+            ).distinct()
         describe_fields(self)
 
     def clean(self):

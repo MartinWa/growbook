@@ -6,6 +6,13 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def remove_series_receipts(apps, schema_editor):
+    """Remove receipts the pre-series schema cannot represent on reverse."""
+    PlannerSubmission = apps.get_model("planner", "PlannerSubmission")
+    submissions = PlannerSubmission.objects.using(schema_editor.connection.alias)
+    submissions.filter(kind="series").delete()
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -115,6 +122,10 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name='plannersubmission',
             constraint=models.CheckConstraint(condition=models.Q(('kind__in', ['task', 'tick', 'series'])), name='planner_receipt_kind'),
+        ),
+        migrations.RunPython(
+            migrations.RunPython.noop,
+            remove_series_receipts,
         ),
         migrations.AddConstraint(
             model_name='taskseries',

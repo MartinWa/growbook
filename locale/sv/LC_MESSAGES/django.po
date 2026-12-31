@@ -987,6 +987,13 @@ msgstr ""
 "Sorten används i odlingar. Ändra deras kopplingar uttryckligen innan du "
 "byter sortens gröda."
 
+msgid ""
+"This variety is used by a calendar task. Reconcile the task before changing "
+"its crop."
+msgstr ""
+"Den här sorten används i en kalenderuppgift. Ändra uppgiften innan du byter "
+"gröda."
+
 msgid "Transplanting"
 msgstr "Utplantering"
 

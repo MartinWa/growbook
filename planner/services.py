@@ -19,6 +19,7 @@ from garden import services as garden_services
 from garden.models import Crop, GrowingArea, Planting, PlantingCycle, PlantingEvent, Variety
 from garden.services import events as garden_events
 from garden.services.cycles import write_cycle_transition
+from garden.services.plantings import validate_area_assignment
 
 from . import queries
 from .models import PlannedTask, PlannerSubmission, TaskLink, TaskPlantingStart, TaskSeries
@@ -319,8 +320,10 @@ def _save_task(*, actor, action, pk, values, links, submission_key, expected_upd
     normalized_links = _normalize_links(links) if links is not None else None
     spec = _task_spec(spec, normalized_links) if spec is not None else None
     key = receipts.submission_key(submission_key)
+    # Spec-less tasks keep the pre-planting-start digest so old retries still replay.
+    fingerprint_spec = spec if spec and any(spec.values()) else {}
     fingerprint = _fingerprint(
-        "task", action, pk, expected_updated_at, {**values, **(spec or {})}, normalized_links
+        "task", action, pk, expected_updated_at, {**values, **fingerprint_spec}, normalized_links
     )
     with transaction.atomic(), validated_write():
         _active_actor(actor)
@@ -596,15 +599,16 @@ def _tick_link(*, actor, link, day, key, started_now, records_day, written):
     return outcome
 
 
-def _tick_planting_start(*, actor, task, day, key):
+def _tick_planting_start(*, actor, task, day):
     """Start the occurrence's spec planting at the completion day, or say why not.
 
     Returns None when the occurrence carries no spec, so the caller's link processing
     runs unchanged; a spec runs instead of the links, never alongside them. The garden
-    writer keeps its own receipt under a key derived from this tick, so a retried or
-    resumed tick replays the creation instead of duplicating it. The created planting
-    is then recorded on the occurrence, and an occurrence that already records one
-    reports it instead of starting another.
+    writer keeps its own receipt under a key derived from the task's stable submission
+    key, so an interrupted start can be recovered without creating a duplicate. Changed
+    content, including a different start day, still conflicts. The created planting is
+    then recorded on the occurrence, and an occurrence that already records one reports
+    it instead of starting another.
     """
     try:
         spec = task.planting_start
@@ -635,7 +639,7 @@ def _tick_planting_start(*, actor, task, day, key):
             label=spec.label,
             status=PlantingCycle.Status.ONGOING,
             started_on=day,
-            submission_key=uuid5(key, "planting-start"),
+            submission_key=uuid5(task.submission_key, "planting-start"),
         )
     except ValidationError as exc:
         return TickOutcome(
@@ -763,7 +767,7 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
         )
     # An occurrence carries one "when ticked" behavior: a planting-start spec runs
     # instead of link processing, never alongside it.
-    spec_outcome = _tick_planting_start(actor=actor, task=task, day=day, key=key)
+    spec_outcome = _tick_planting_start(actor=actor, task=task, day=day)
     # A link that carries an event kind records its own event and never touches the
     # cycle; only a link written before event kinds existed starts one, and only that
     # start can answer an event link. A cycle reached through an event alone says
@@ -1080,12 +1084,9 @@ def _check_spec(crop_id, variety_id, area_id, previous):
                 errors["variety"] = _("Choose an active variety for a new association.")
     if area_id is not None:
         try:
-            area = GrowingArea.objects.get(pk=area_id)
-        except GrowingArea.DoesNotExist:
-            errors["area"] = _("Choose a valid record.")
-        else:
-            if area.is_archived and previous["area_id"] != area_id:
-                errors["area"] = _("Choose an active area for a new association.")
+            validate_area_assignment(area_id, previous["area_id"])
+        except ValidationError as exc:
+            errors.update(exc.error_dict)
     if errors:
         raise ValidationError(errors)
 

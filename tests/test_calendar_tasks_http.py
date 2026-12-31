@@ -1107,6 +1107,34 @@ def test_a_task_with_a_planting_start_spec_is_created_from_the_form(client, user
     assert not task.links.exists()
 
 
+def test_parent_areas_are_not_offered_or_accepted_for_planting_starts(client, user, garden):
+    parent = create_area(actor=user, name="Synthetic parent").record
+    child = create_area(actor=user, name="Synthetic child", parent=parent).record
+    client.force_login(user)
+    client.cookies["django_language"] = "en"
+    url = reverse("planner:task-new", args=[2026, 5])
+
+    page = client.get(url)
+    choice_ids = {
+        int(value) for value, _label in page.context["form"].fields["start_area"].choices if value
+    }
+    assert parent.pk not in choice_ids
+    assert child.pk in choice_ids
+    assert garden.area.pk in choice_ids
+
+    response = client.post(
+        url,
+        task_payload(
+            when_ticked="planting",
+            start_crop=str(garden.crop.pk),
+            start_area=str(parent.pk),
+        ),
+    )
+    assert response.status_code == 422
+    assert b"without child areas" in response.content
+    assert not PlannedTask.objects.exists()
+
+
 def test_ticking_a_planting_start_task_starts_the_planting_and_names_it(client, user, garden):
     client.force_login(user)
     client.cookies["django_language"] = "en"

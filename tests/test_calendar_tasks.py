@@ -20,6 +20,7 @@ from garden.services import (
     create_planting_event,
     create_variety,
     edit_planting_event,
+    edit_variety,
 )
 from planner import services
 from planner.models import (
@@ -284,6 +285,45 @@ def test_creating_a_task_replays_its_receipt_and_rejects_other_content(user):
     assert PlannedTask.objects.count() == 1
     with pytest.raises(services.PlannerConflict, match="different content"):
         services.create_task(**{**values, "title": "Changed retry"})
+
+
+def test_spec_less_create_and_edit_keep_their_legacy_receipt_digests(user):
+    create_values = {
+        "planned_date": date(2026, 5, 10),
+        "title": "Synthetic task",
+        "note": "",
+    }
+    create_key = receipts.submission_key(None)
+    expected_create = services._fingerprint("task", "create", None, None, create_values, {})
+    created = services.create_task(actor=user, **create_values, submission_key=create_key)
+    assert PlannerSubmission.objects.get(key=create_key).payload_sha256 == expected_create
+    replay = services.create_task(actor=user, **create_values, submission_key=create_key)
+    assert replay.replayed and replay.task.pk == created.task.pk
+
+    task = created.task
+    edit_values = {
+        "planned_date": task.planned_date,
+        "title": "Synthetic edited task",
+        "note": task.note,
+    }
+    edit_key = receipts.submission_key(None)
+    expected_edit = services._fingerprint("task", "edit", task.pk, task.updated_at, edit_values, {})
+    edited = services.edit_task(
+        actor=user,
+        pk=task.pk,
+        **edit_values,
+        expected_updated_at=task.updated_at,
+        submission_key=edit_key,
+    )
+    assert PlannerSubmission.objects.get(key=edit_key).payload_sha256 == expected_edit
+    replay = services.edit_task(
+        actor=user,
+        pk=task.pk,
+        **edit_values,
+        expected_updated_at=task.updated_at,
+        submission_key=edit_key,
+    )
+    assert replay.replayed and replay.task.pk == edited.task.pk
 
 
 def test_a_stale_task_version_is_rejected_but_a_retry_precedes_it(user):
@@ -1764,6 +1804,37 @@ def test_creating_a_task_with_a_spec_writes_the_planting_start_row(user, garden)
     assert TaskPlantingStart.objects.count() == 1
 
 
+def test_a_task_rejects_a_parent_area_for_a_new_planting(user, garden):
+    with pytest.raises(ValidationError, match="without child areas"):
+        make_spec_task(user, crop=garden["crop"], area=garden["parent"])
+    assert not PlannedTask.objects.exists()
+    assert not TaskPlantingStart.objects.exists()
+
+
+@pytest.mark.parametrize("recurring", [False, True])
+def test_a_spec_bound_variety_cannot_change_crop(user, garden, recurring, monkeypatch):
+    other_crop = create_crop(actor=user, name="Synthetic bean").record
+    variety = create_variety(actor=user, crop=garden["crop"], name="Synthetic variety").record
+    if recurring:
+        # Leave only the series template, as an interrupted generation would.
+        monkeypatch.setattr(services, "ensure_occurrences", lambda **_kwargs: 0)
+        make_series(user, crop=garden["crop"], variety=variety)
+        assert not TaskPlantingStart.objects.exists()
+    else:
+        make_spec_task(user, crop=garden["crop"], variety=variety)
+
+    with pytest.raises(ValidationError, match="calendar task"):
+        edit_variety(
+            actor=user,
+            pk=variety.pk,
+            crop=other_crop,
+            name=variety.name,
+            expected_updated_at=variety.updated_at,
+        )
+    variety.refresh_from_db()
+    assert variety.crop_id == garden["crop"].pk
+
+
 def test_ticking_a_task_with_a_spec_starts_a_planting(user, garden):
     task = make_spec_task(
         user, crop=garden["crop"], area=garden["child"], label="Synthetic one-off batch"
@@ -1824,6 +1895,58 @@ def test_reticking_a_reopened_spec_task_reports_the_existing_planting(user, gard
     assert "already started" in result.outcomes[0].message
     assert "May 15, 2026" in result.outcomes[0].message
     assert Planting.objects.filter(label="Synthetic one-off batch").count() == 1
+
+
+@pytest.mark.parametrize(
+    ("retick_day", "reattaches"),
+    [(date(2026, 5, 15), True), (date(2026, 5, 16), False)],
+)
+def test_reopening_after_an_interrupted_start_never_duplicates_the_planting(
+    user, garden, monkeypatch, retick_day, reattaches
+):
+    task = make_spec_task(user, crop=garden["crop"], label="Synthetic one-off batch")
+    day = date(2026, 5, 15)
+    real_create = services.garden_services.create_planting
+
+    def interrupt_after_create(**kwargs):
+        real_create(**kwargs)
+        raise OperationalError("Synthetic interruption after planting creation.")
+
+    monkeypatch.setattr(services.garden_services, "create_planting", interrupt_after_create)
+    with pytest.raises(OperationalError, match="Synthetic interruption"):
+        services.tick_task(
+            actor=user,
+            pk=task.pk,
+            completed_on=day,
+            submission_key=uuid4(),
+            expected_updated_at=task.updated_at,
+        )
+
+    task.refresh_from_db()
+    assert task.completed_on == day
+    assert task.started_planting_id is None
+    started = Planting.objects.get(label="Synthetic one-off batch")
+    services.reopen_task(actor=user, pk=task.pk, expected_updated_at=task.updated_at)
+    task.refresh_from_db()
+
+    monkeypatch.setattr(services.garden_services, "create_planting", real_create)
+    result = services.tick_task(
+        actor=user,
+        pk=task.pk,
+        completed_on=retick_day,
+        submission_key=uuid4(),
+        expected_updated_at=task.updated_at,
+    )
+
+    task.refresh_from_db()
+    assert Planting.objects.filter(label="Synthetic one-off batch").count() == 1
+    if reattaches:
+        assert result.outcomes[0].written and not result.outcomes[0].failed
+        assert task.started_planting_id == started.pk
+    else:
+        assert result.outcomes[0].failed
+        assert "different content" in result.outcomes[0].message
+        assert task.started_planting_id is None
 
 
 def test_a_task_rejects_links_and_a_spec_together(user, garden):
