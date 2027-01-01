@@ -1116,7 +1116,9 @@ def test_parent_areas_are_not_offered_or_accepted_for_planting_starts(client, us
 
     page = client.get(url)
     choice_ids = {
-        int(value) for value, _label in page.context["form"].fields["start_area"].choices if value
+        int(str(value))
+        for value, _label in page.context["form"].fields["start_area"].choices
+        if value
     }
     assert parent.pk not in choice_ids
     assert child.pk in choice_ids
