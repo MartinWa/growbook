@@ -22,7 +22,7 @@ from garden.models import Planting, PlantingCycle
 
 from . import queries, services
 from .forms import CalendarFilterForm, TaskActionForm, TaskForm, parse_link
-from .models import PlannedTask
+from .models import PlannedTask, TaskPlantingStart
 
 RESULTS_ID = "calendar-results"
 FILTER_FIELDS = ("type", "area", "crop", "variety", "planting")
@@ -172,6 +172,19 @@ def _month_page(request, year, month):
         day = queries.parse_day(request.GET["day"], year, month)
         if day is None:
             raise Http404
+    # Generation on a month read is a settled, maintainer-agreed exception to the
+    # POST-only write convention: the month query reads occurrence rows, so they must
+    # exist before it runs. It is idempotent, runs once per request, and covers the
+    # viewed month only — never the previous-year build inside month_context.
+    try:
+        services.ensure_month_occurrences(actor=request.user, year=year, month=month)
+    except OperationalError:
+        return render(
+            request,
+            "planner/month_retry.html",
+            {"retry_url": request.get_full_path()},
+            status=503,
+        )
     context = queries.month_context(
         year,
         month,
@@ -389,6 +402,33 @@ def task_new(request, year, month):
     return _task_write(request, form, context, record=None)
 
 
+def _save_series(request, form, series_id):
+    """Create the repeat this form carries, or edit the one it was prefilled from."""
+    values = {
+        "actor": request.user,
+        "start_date": form.cleaned_data["planned_date"],
+        "title": form.cleaned_data["title"],
+        "note": form.cleaned_data["note"],
+        "interval": form.cleaned_data["repeat_interval"],
+        "unit": form.cleaned_data["repeat_unit"],
+        "end_date": form.cleaned_data.get("repeat_end_date"),
+        "end_count": form.cleaned_data.get("repeat_end_count"),
+        "links": form.links,
+        "crop": form.cleaned_data.get("start_crop"),
+        "variety": form.cleaned_data.get("start_variety"),
+        "area": form.cleaned_data.get("start_area"),
+        "label": form.cleaned_data.get("start_label") or "",
+        "submission_key": form.cleaned_data["submission_key"],
+    }
+    if series_id is not None:
+        return services.edit_series(
+            pk=series_id,
+            expected_updated_at=form.cleaned_data.get("expected_updated_at"),
+            **values,
+        )
+    return services.create_series(**values)
+
+
 def _task_write(request, form, context, *, record):
     if request.method != "POST":
         return render(request, "planner/task_form.html", context)
@@ -400,43 +440,75 @@ def _task_write(request, form, context, *, record):
             "title": form.cleaned_data["title"],
             "note": form.cleaned_data["note"],
             "links": form.links,
+            # The spec travels with every one-off save: the form's clean() leaves it
+            # empty in events mode, so no spec is written, and an events-mode edit of
+            # a task that carried one clears it — the intended mode switch.
+            "crop": form.cleaned_data.get("start_crop"),
+            "variety": form.cleaned_data.get("start_variety"),
+            "area": form.cleaned_data.get("start_area"),
+            "label": form.cleaned_data.get("start_label") or "",
             "submission_key": form.cleaned_data["submission_key"],
         }
-        try:
-            if record is None:
-                result = services.create_task(**values)
-            else:
-                result = services.edit_task(
-                    pk=record.pk,
-                    expected_updated_at=form.cleaned_data.get("expected_updated_at"),
-                    **values,
-                )
-        except services.PlannerConflict as exc:
-            form_error(form, exc)
-            status = 409
-        except ValidationError as exc:
-            form_error(form, exc)
-        except OperationalError:
-            form.add_error(
-                None,
-                _(
-                    "The save could not be completed. "
-                    "Keep this form open and retry the same submission."
-                ),
-            )
-            status = 503
+        series_id = record.series_id if record is not None else None
+        repeat_unit = form.cleaned_data.get("repeat_unit")
+        if repeat_unit and record is not None and series_id is None:
+            # A one-off task never grows a repeat after the fact; say so rather than
+            # silently ignoring the repeat the reader just chose.
+            form.add_error("repeat_unit", _("A repeat is set when the task is created."))
+        elif not repeat_unit and series_id is not None:
+            # The form edits the whole repeat; clearing the repeat here would convert
+            # it silently, and no write operation offers that.
+            form.add_error("repeat_unit", _("To stop the repeat, delete the task instead."))
         else:
-            saved = _("Task already saved.") if result.replayed else _("Task saved.")
-            messages.success(request, saved)
-            # A new task returns to the plain month the form was opened from, with no
-            # item opened; an edit keeps the highlighted landing on the task itself.
-            target = context["cancel_url"] if record is None else _task_url(result.task)
-            if request.headers.get("HX-Request") == "true":
-                response = HttpResponse(status=204)
-                response["HX-Redirect"] = target
-                response["X-Growbook-Saved-Key"] = str(values["submission_key"])
-                return response
-            return redirect(target)
+            try:
+                if repeat_unit:
+                    result = _save_series(request, form, series_id)
+                    saved = _("Repeat already saved.") if result.replayed else _("Repeat saved.")
+                    if series_id is None:
+                        # A new repeat returns to the month of its anchor date.
+                        target = _month_url(form.cleaned_data["planned_date"])
+                    else:
+                        # An edit returns to the month the occurrence was opened from. A
+                        # changed rule may have re-placed that occurrence under a new key,
+                        # so the landing opens no item.
+                        target = _month_url(record.display_day)
+                elif record is None:
+                    result = services.create_task(**values)
+                    saved = _("Task already saved.") if result.replayed else _("Task saved.")
+                    # A new task returns to the plain month the form was opened from,
+                    # with no item opened.
+                    target = context["cancel_url"]
+                else:
+                    result = services.edit_task(
+                        pk=record.pk,
+                        expected_updated_at=form.cleaned_data.get("expected_updated_at"),
+                        **values,
+                    )
+                    saved = _("Task already saved.") if result.replayed else _("Task saved.")
+                    # An edit keeps the highlighted landing on the task itself.
+                    target = _task_url(result.task)
+            except services.PlannerConflict as exc:
+                form_error(form, exc)
+                status = 409
+            except ValidationError as exc:
+                form_error(form, exc)
+            except OperationalError:
+                form.add_error(
+                    None,
+                    _(
+                        "The save could not be completed. "
+                        "Keep this form open and retry the same submission."
+                    ),
+                )
+                status = 503
+            else:
+                messages.success(request, saved)
+                if request.headers.get("HX-Request") == "true":
+                    response = HttpResponse(status=204)
+                    response["HX-Redirect"] = target
+                    response["X-Growbook-Saved-Key"] = str(values["submission_key"])
+                    return response
+                return redirect(target)
     if request.headers.get("HX-Request") == "true":
         return render(request, "planner/form_errors.html", {"form": form}, status=status)
     return render(request, "planner/task_form.html", context, status=status)
@@ -445,27 +517,42 @@ def _task_write(request, form, context, *, record):
 @require_http_methods(["GET", "POST"])
 def task_edit(request, pk):
     record = get_object_or_404(PlannedTask, pk=pk)
-    links = list(record.links.all())
-    if request.method == "GET" and any(link.planting_id is None for link in links):
-        # The form offers plantings only, so a save drops the older link shapes; say so
-        # when the form is opened rather than after the reader has saved.
-        messages.warning(
-            request,
-            _(
-                "Saving this task drops its links to growing areas, crops, varieties and "
-                "planting events, which this form no longer offers; planting links are kept."
-            ),
+    if record.series_id is not None:
+        # The form edits the whole repeat, so it is prefilled from the series rather
+        # than from this occurrence, and its version token is the series' own.
+        form = TaskForm(
+            request.POST if request.method == "POST" else None,
+            series=record.series,
         )
-    current_links = tuple(_link_address(link) for link in links)
-    # The form carries one event type for all of a task's plantings; preselect it when
-    # the linked rows agree, and let the reader choose when they do not.
-    kinds = {link.event_kind for link in links if link.planting_id is not None}
-    kind = kinds.pop() if len(kinds) == 1 else None
-    form = TaskForm(
-        request.POST if request.method == "POST" else None,
-        initial=_task_initial(record, event_kind=kind or ""),
-        current_links=current_links,
-    )
+    else:
+        links = list(record.links.all())
+        if request.method == "GET" and any(link.planting_id is None for link in links):
+            # The form offers plantings only, so a save drops the older link shapes; say so
+            # when the form is opened rather than after the reader has saved.
+            messages.warning(
+                request,
+                _(
+                    "Saving this task drops its links to growing areas, crops, varieties and "
+                    "planting events, which this form no longer offers; planting links are kept."
+                ),
+            )
+        current_links = tuple(_link_address(link) for link in links)
+        # The form carries one event type for all of a task's plantings; preselect it when
+        # the linked rows agree, and let the reader choose when they do not.
+        kinds = {link.event_kind for link in links if link.planting_id is not None}
+        kind = kinds.pop() if len(kinds) == 1 else None
+        spec = None
+        if request.method == "GET":
+            # A one-off task that starts a planting keeps its spec across unrelated
+            # edits, so the form prefills it and a save never clears it silently. A
+            # bound form renders the submitted values, so only a GET needs the row.
+            spec = TaskPlantingStart.objects.filter(task_id=record.pk).first()
+        form = TaskForm(
+            request.POST if request.method == "POST" else None,
+            initial=_task_initial(record, event_kind=kind or ""),
+            current_links=current_links,
+            spec=spec,
+        )
     context = {
         "title": _("Edit task"),
         "form": form,
@@ -546,20 +633,35 @@ def task_reopen(request, pk):
 @require_http_methods(["GET", "POST"])
 def task_delete(request, pk):
     record = get_object_or_404(PlannedTask, pk=pk)
+    series = record.series if record.series_id is not None else None
     form = DeleteForm(
         request.POST if request.method == "POST" else None,
-        initial={"expected_updated_at": record.updated_at},
+        # The version token of a repeat-bound task is the series' own: the POST
+        # deletes the series, not just this occurrence.
+        initial={"expected_updated_at": (series or record).updated_at},
     )
-    context = {"task": record, "form": form, "cancel_url": _month_url(record.display_day)}
+    context = {
+        "task": record,
+        "form": form,
+        "cancel_url": _month_url(record.display_day),
+        "repeat": series is not None,
+    }
     if request.method == "POST":
         status = 422
         if valid_post(request, form):
             try:
-                services.delete_task(
-                    actor=request.user,
-                    pk=record.pk,
-                    expected_updated_at=form.cleaned_data["expected_updated_at"],
-                )
+                if series is not None:
+                    services.delete_series(
+                        actor=request.user,
+                        pk=series.pk,
+                        expected_updated_at=form.cleaned_data["expected_updated_at"],
+                    )
+                else:
+                    services.delete_task(
+                        actor=request.user,
+                        pk=record.pk,
+                        expected_updated_at=form.cleaned_data["expected_updated_at"],
+                    )
             except ValidationError as exc:
                 form_error(form, exc)
                 status = 409
@@ -569,7 +671,10 @@ def task_delete(request, pk):
                 )
                 status = 503
             else:
-                messages.success(request, _("Task deleted."))
+                messages.success(
+                    request,
+                    _("Repeat deleted.") if series is not None else _("Task deleted."),
+                )
                 return redirect(_month_url(record.display_day))
         return render(request, "planner/task_delete.html", context, status=status)
     return render(request, "planner/task_delete.html", context)

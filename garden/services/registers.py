@@ -74,6 +74,7 @@ def _validate(record, previous_parent_id=None):
                     }
                 )
             from economy.references import variety_referenced
+            from planner.models import TaskPlantingStart, TaskSeries
 
             if variety_referenced(record):
                 raise ValidationError(
@@ -81,6 +82,18 @@ def _validate(record, previous_parent_id=None):
                         "crop": _(
                             "Remove or reassign this variety's economy references "
                             "before changing its crop."
+                        )
+                    }
+                )
+            if (
+                TaskSeries.objects.filter(variety=record).exists()
+                or TaskPlantingStart.objects.filter(variety=record).exists()
+            ):
+                raise ValidationError(
+                    {
+                        "crop": _(
+                            "This variety is used by a calendar task. "
+                            "Reconcile the task before changing its crop."
                         )
                     }
                 )

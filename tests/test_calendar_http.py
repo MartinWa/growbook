@@ -331,7 +331,9 @@ def test_the_month_page_needs_no_per_item_queries(client, user, garden, django_a
     # grid pays whether or not the side column shows a task. An unfiltered month builds
     # its labels once, and the overview, the panel's fallback and the to-do list all read
     # that same list, so neither side-column panel adds a query of its own or per row.
-    with django_assert_num_queries(16):
+    # One further query lists task series, so the month can generate any missing
+    # occurrences before the grid reads them.
+    with django_assert_num_queries(17):
         response = client.get(month_url())
     assert response.status_code == 200
     assert planned.title.encode() in response.content
@@ -927,9 +929,9 @@ def test_a_filtered_month_shares_one_unfiltered_build(
     client.force_login(user)
     # The filter hides the event the observation recorded, so the side column and the opened
     # row read the same unfiltered build: opening an item costs nothing on top of the page.
-    with django_assert_num_queries(18):
+    with django_assert_num_queries(19):
         opened = client.get(f"{month_url()}?type=entry&item=entry-{entry.pk}&from=overview")
     assert opened.status_code == 200
     assert opened.context["panel"]["item"].kind == "combined"
-    with django_assert_num_queries(18):
+    with django_assert_num_queries(19):
         assert client.get(f"{month_url()}?type=entry").status_code == 200

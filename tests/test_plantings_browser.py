@@ -544,9 +544,10 @@ def test_no_javascript_dependent_choices_drafts_and_early_plan_save(
     save(plain)
     expect(plain).to_have_url(re.compile(r"/garden/plantings/\d+/$"))
     expect(plain.locator(".record-fields")).to_contain_text("Keep no-JS draft")
+    empty_year = timezone.localdate().year + 1
     plain.goto(live_server.url + "/garden/plantings/status/planned/?all_years=1")
     plain.locator("[data-filter-disclosure] > summary").click()
-    plain.locator("#id_year").fill("2027")
+    plain.locator("#id_year").fill(str(empty_year))
     plain.locator("[data-filter-form]").get_by_role("button", name="Visa", exact=True).click()
     expect(plain.locator("#planting-results")).to_contain_text("Inga odlingar detta odlingsår")
     plain.goto(live_server.url + "/garden/plantings/history/?year=10000")

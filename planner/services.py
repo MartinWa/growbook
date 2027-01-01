@@ -1,11 +1,13 @@
-"""Validated calendar writes: planned tasks, their links and a tick."""
+"""Validated calendar writes: planned tasks, their series, links and a tick."""
 
+import calendar
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid5
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
@@ -13,12 +15,14 @@ from django.utils.translation import gettext as _
 from core import receipts
 from core.models import User
 from core.writes import validated_write
+from garden import services as garden_services
 from garden.models import Crop, GrowingArea, Planting, PlantingCycle, PlantingEvent, Variety
 from garden.services import events as garden_events
 from garden.services.cycles import write_cycle_transition
+from garden.services.plantings import validate_area_assignment
 
 from . import queries
-from .models import PlannedTask, PlannerSubmission, TaskLink
+from .models import PlannedTask, PlannerSubmission, TaskLink, TaskPlantingStart, TaskSeries
 
 
 class PlannerConflict(ValidationError):
@@ -28,6 +32,12 @@ class PlannerConflict(ValidationError):
 @dataclass(frozen=True)
 class TaskResult:
     task: PlannedTask
+    replayed: bool = False
+
+
+@dataclass(frozen=True)
+class SeriesResult:
+    record: TaskSeries
     replayed: bool = False
 
 
@@ -223,6 +233,62 @@ def _write_links(task, resolved):
         link.save()
 
 
+def _task_spec(spec, normalized_links):
+    """Normalize a submitted planting-start spec; links and a spec never combine.
+
+    Record existence and archive state are checked on write, inside the transaction, so
+    a retried submission still reaches its receipt; the rest is checked here.
+    """
+    label = spec["label"]
+    if not isinstance(label, str):
+        raise ValidationError(_("Enter text, or leave this field blank."))
+    try:
+        label = TaskPlantingStart._meta.get_field("label").clean(label.strip(), None)
+    except ValidationError as exc:
+        raise ValidationError({"label": exc}) from exc
+    normalized = {
+        "crop_id": _spec_pk(spec["crop"], "crop"),
+        "variety_id": _spec_pk(spec["variety"], "variety"),
+        "area_id": _spec_pk(spec["area"], "area"),
+        "label": label,
+    }
+    if normalized_links and normalized["crop_id"] is not None:
+        raise ValidationError(_("Choose linked plantings or a planting to start, not both."))
+    if normalized["variety_id"] is not None and normalized["crop_id"] is None:
+        raise ValidationError(
+            {"variety": _("Choose a variety of the selected crop, or leave it blank.")}
+        )
+    return normalized
+
+
+def _task_spec_ids(task):
+    """The spec ids a task already carries, or all None; for the archived-association check."""
+    row = TaskPlantingStart.objects.filter(task_id=task.pk).first()
+    if row is None:
+        return {"crop_id": None, "variety_id": None, "area_id": None}
+    return {"crop_id": row.crop_id, "variety_id": row.variety_id, "area_id": row.area_id}
+
+
+def _write_spec(task, spec, previous):
+    """Replace the task's planting-start spec; a null crop removes it.
+
+    Mirrors _write_links: the submission replaces whatever the task carried, and an
+    association it already had may stay archived.
+    """
+    _check_spec(spec["crop_id"], spec["variety_id"], spec["area_id"], previous)
+    TaskPlantingStart.objects.filter(task_id=task.pk).delete()
+    if spec["crop_id"] is not None:
+        row = TaskPlantingStart(
+            task=task,
+            crop_id=spec["crop_id"],
+            variety_id=spec["variety_id"],
+            area_id=spec["area_id"],
+            label=spec["label"],
+        )
+        row.full_clean()
+        row.save()
+
+
 def _task_values(planned_date, title, note):
     if not isinstance(title, str) or not isinstance(note, str):
         raise ValidationError(_("Enter text, or leave this field blank."))
@@ -241,15 +307,24 @@ def _task_values(planned_date, title, note):
     }
 
 
-def _save_task(*, actor, action, pk, values, links, submission_key, expected_updated_at):
-    """One receipted writer for create, edit, complete and reopen."""
+def _save_task(*, actor, action, pk, values, links, submission_key, expected_updated_at, spec=None):
+    """One receipted writer for create, edit, complete and reopen.
+
+    A submitted spec (create and edit) replaces the task's planting-start row inside
+    this same transaction; complete and reopen submit none and leave it untouched.
+    """
     _outside_transaction(actor)
     if pk is not None:
         pk = _positive_id(pk)
         receipts.version_token(expected_updated_at)
     normalized_links = _normalize_links(links) if links is not None else None
+    spec = _task_spec(spec, normalized_links) if spec is not None else None
     key = receipts.submission_key(submission_key)
-    fingerprint = _fingerprint("task", action, pk, expected_updated_at, values, normalized_links)
+    # Spec-less tasks keep the pre-planting-start digest so old retries still replay.
+    fingerprint_spec = spec if spec and any(spec.values()) else {}
+    fingerprint = _fingerprint(
+        "task", action, pk, expected_updated_at, {**values, **fingerprint_spec}, normalized_links
+    )
     with transaction.atomic(), validated_write():
         _active_actor(actor)
         retry = _receipt(key, actor, "task", fingerprint)
@@ -275,6 +350,8 @@ def _save_task(*, actor, action, pk, values, links, submission_key, expected_upd
         task.save()
         if normalized_links is not None:
             _write_links(task, _resolve_links(normalized_links, previous_links))
+        if spec is not None:
+            _write_spec(task, spec, _task_spec_ids(task))
         receipt = PlannerSubmission(
             key=key,
             author=actor,
@@ -287,7 +364,19 @@ def _save_task(*, actor, action, pk, values, links, submission_key, expected_upd
         return TaskResult(task)
 
 
-def create_task(*, actor, planned_date, title="", note="", links=(), submission_key=None):
+def create_task(
+    *,
+    actor,
+    planned_date,
+    title="",
+    note="",
+    links=(),
+    submission_key=None,
+    crop=None,
+    variety=None,
+    area=None,
+    label="",
+):
     values = _task_values(planned_date, title, note)
     return _save_task(
         actor=actor,
@@ -295,6 +384,7 @@ def create_task(*, actor, planned_date, title="", note="", links=(), submission_
         pk=None,
         values=values,
         links=links,
+        spec={"crop": crop, "variety": variety, "area": area, "label": label},
         submission_key=submission_key,
         expected_updated_at=None,
     )
@@ -310,6 +400,10 @@ def edit_task(
     links=(),
     submission_key=None,
     expected_updated_at,
+    crop=None,
+    variety=None,
+    area=None,
+    label="",
 ):
     values = _task_values(planned_date, title, note)
     return _save_task(
@@ -318,6 +412,7 @@ def edit_task(
         pk=pk,
         values=values,
         links=links,
+        spec={"crop": crop, "variety": variety, "area": area, "label": label},
         submission_key=submission_key,
         expected_updated_at=expected_updated_at,
     )
@@ -504,6 +599,74 @@ def _tick_link(*, actor, link, day, key, started_now, records_day, written):
     return outcome
 
 
+def _tick_planting_start(*, actor, task, day):
+    """Start the occurrence's spec planting at the completion day, or say why not.
+
+    Returns None when the occurrence carries no spec, so the caller's link processing
+    runs unchanged; a spec runs instead of the links, never alongside them. The garden
+    writer keeps its own receipt under a key derived from the task's stable submission
+    key, so an interrupted start can be recovered without creating a duplicate. Changed
+    content, including a different start day, still conflicts. The created planting is
+    then recorded on the occurrence, and an occurrence that already records one reports
+    it instead of starting another.
+    """
+    try:
+        spec = task.planting_start
+    except TaskPlantingStart.DoesNotExist:
+        return None
+    if task.started_planting_id is not None:
+        planting = task.started_planting
+        return TickOutcome(
+            str(planting),
+            message=_(
+                "%(label)s: a planting was already started on %(date)s, so nothing was recorded."
+            )
+            % {"label": str(planting), "date": _day_text(planting.cycle.started_on)},
+        )
+    label = spec.label
+    if not label:
+        # The label create_planting would generate for this spec.
+        label = spec.crop.name
+        if spec.variety_id is not None:
+            label += "-" + spec.variety.name
+    try:
+        result = garden_services.create_planting(
+            actor=actor,
+            crop=spec.crop_id,
+            start_year=day.year,
+            variety=spec.variety_id,
+            area=spec.area_id,
+            label=spec.label,
+            status=PlantingCycle.Status.ONGOING,
+            started_on=day,
+            submission_key=uuid5(task.submission_key, "planting-start"),
+        )
+    except ValidationError as exc:
+        return TickOutcome(
+            label,
+            failed=True,
+            message=_("%(label)s not recorded. %(error)s")
+            % {"label": label, "error": " ".join(exc.messages)},
+        )
+    planting = result.record
+    with transaction.atomic(), validated_write():
+        _active_actor(actor)
+        # Save only the FK column. A plain save() would bump updated_at past the
+        # completion receipt's created_at, and _tick_read refuses a resumed tick whose
+        # task changed after its completion; this system write must not spend that
+        # version, so a resumed tick still reaches the "already started" report above.
+        current = PlannedTask.objects.get(pk=task.pk)
+        current.started_planting = planting
+        current.full_clean()
+        current.save(update_fields=["started_planting"])
+    return TickOutcome(
+        planting.label,
+        written=True,
+        message=_("%(label)s: planting started on %(date)s.")
+        % {"label": planting.label, "date": _day_text(day)},
+    )
+
+
 def _completed_by_this_submission(actor, key, task_id, version, day):
     """The receipt of this submission's own task completion, or None.
 
@@ -564,8 +727,10 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
     writes. Every linked record is written through its own writer with a key derived from
     this one, so a retried tick replays what it already wrote; those writers cannot share
     one transaction, so the links are applied one at a time and each reports its own
-    outcome. That receipt is written only once every link reached its record, so a
-    submission that left one unrecorded can be sent again and writes the rest.
+    outcome. An occurrence that carries a planting-start spec starts that planting
+    instead of applying its links, and records the planting on the occurrence. That
+    receipt is written only once every link reached its record, so a submission that
+    left one unrecorded can be sent again and writes the rest.
     """
     _outside_transaction(actor)
     version = receipts.version_token(expected_updated_at)
@@ -600,34 +765,40 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
             submission_key=uuid5(key, "task"),
             expected_updated_at=version,
         )
+    # An occurrence carries one "when ticked" behavior: a planting-start spec runs
+    # instead of link processing, never alongside it.
+    spec_outcome = _tick_planting_start(actor=actor, task=task, day=day)
     # A link that carries an event kind records its own event and never touches the
     # cycle; only a link written before event kinds existed starts one, and only that
     # start can answer an event link. A cycle reached through an event alone says
     # nothing about the day, so that event is dated here instead of skipped.
     started_now, records_day, written, outcomes = set(), set(), [], {}
-    # Cycles first: an event is answered by a cycle only after that cycle's start is known.
-    for link in sorted(links, key=lambda link: link.event_id is not None):
-        outcome = _tick_link(
-            actor=actor,
-            link=link,
-            day=day,
-            key=key,
-            started_now=started_now,
-            records_day=records_day,
-            written=tuple(written),
-        )
-        outcomes[link.pk] = outcome
-        if outcome.written:
-            written.append(outcome.label)
-        if link.planting_id is not None and not link.event_kind:
-            # Read the cycle again: a concurrent tick may have started it between this
-            # request's own attempt and now, and that start is what records this day.
-            cycle = PlantingCycle.objects.get(pk=link.planting.cycle_id)
-            if cycle.started_on == day:
-                records_day.add(cycle.pk)
-                if outcome.written:
-                    started_now.add(cycle.pk)
-    failed = any(outcome.failed for outcome in outcomes.values())
+    if spec_outcome is None:
+        # Cycles first: an event is answered by a cycle only after that cycle's start is known.
+        for link in sorted(links, key=lambda link: link.event_id is not None):
+            outcome = _tick_link(
+                actor=actor,
+                link=link,
+                day=day,
+                key=key,
+                started_now=started_now,
+                records_day=records_day,
+                written=tuple(written),
+            )
+            outcomes[link.pk] = outcome
+            if outcome.written:
+                written.append(outcome.label)
+            if link.planting_id is not None and not link.event_kind:
+                # Read the cycle again: a concurrent tick may have started it between this
+                # request's own attempt and now, and that start is what records this day.
+                cycle = PlantingCycle.objects.get(pk=link.planting.cycle_id)
+                if cycle.started_on == day:
+                    records_day.add(cycle.pk)
+                    if outcome.written:
+                        started_now.add(cycle.pk)
+    # The spec's outcome is the whole tick; no link was applied.
+    applied = [spec_outcome] if spec_outcome is not None else [outcomes[link.pk] for link in links]
+    failed = any(outcome.failed for outcome in applied)
     replayed = True
     if failed:
         # A tick that left a link unrecorded keeps no receipt, so the same submission still
@@ -653,9 +824,7 @@ def tick_task(*, actor, pk, completed_on=None, submission_key=None, expected_upd
                 except IntegrityError:
                     # A concurrent request with this key claimed it first; its writes replay here.
                     replayed = True
-    return TickResult(
-        completed.task, replayed=replayed, outcomes=tuple(outcomes[link.pk] for link in links)
-    )
+    return TickResult(completed.task, replayed=replayed, outcomes=tuple(applied))
 
 
 def delete_task(*, actor, pk, expected_updated_at):
@@ -671,3 +840,502 @@ def delete_task(*, actor, pk, expected_updated_at):
             changed=_("This task changed while the form was open. Reload it before saving again."),
         )
         task.delete()
+
+
+def occurrence_dates(series, through_date):
+    """The dates this series occurs on, anchored on its start date; pure, no writes.
+
+    Monthly occurrences keep the anchor's day, clamped to the last day of a shorter
+    month, so a Jan 31 anchor runs Feb 28 (29 in a leap year) and back to Mar 31. The
+    anchor is occurrence 1 for a count-based end, and an end date is inclusive.
+    """
+    if type(series.interval) is not int or series.interval < 1:
+        raise ValidationError({"interval": _("Enter a whole number of at least 1.")})
+    anchor = series.start_date
+    dates = []
+    n = 0
+    while series.end_count is None or n < series.end_count:
+        if series.unit == TaskSeries.Unit.MONTHS:
+            month_index = anchor.month - 1 + n * series.interval
+            year = anchor.year + month_index // 12
+            if year > 9999:
+                break
+            month = month_index % 12 + 1
+            current = date(year, month, min(anchor.day, calendar.monthrange(year, month)[1]))
+        else:
+            step = series.interval * (7 if series.unit == TaskSeries.Unit.WEEKS else 1)
+            if n * step > (through_date - anchor).days:
+                # Comparing day counts first also keeps the arithmetic inside year 9999.
+                break
+            current = anchor + timedelta(days=n * step)
+        if current > through_date:
+            break
+        if series.end_date is not None and current > series.end_date:
+            break
+        dates.append(current)
+        n += 1
+    return dates
+
+
+def ensure_occurrences(*, actor, series, through_date):
+    """Create one series' missing occurrence rows up through ``through_date``.
+
+    Each occurrence is an ordinary task carrying the series' title, note, link template
+    and planting-start spec. Generation is idempotent: a date that already has a row is
+    skipped, and a concurrent generation that wins the (series, planned_date) race is
+    treated as already generated. This function is itself the explicit write operation,
+    so it validates and saves directly inside short transactions rather than calling the
+    receipted task writers, which refuse to run inside any transaction.
+    """
+    _outside_transaction(actor)
+    plantings = list(series.plantings.all())
+    created = 0
+    for day in occurrence_dates(series, through_date):
+        with transaction.atomic(), validated_write():
+            _active_actor(actor)
+            if PlannedTask.objects.filter(series_id=series.pk, planned_date=day).exists():
+                continue
+            try:
+                with transaction.atomic():
+                    task = PlannedTask(
+                        series=series, planned_date=day, title=series.title, note=series.note
+                    )
+                    task.full_clean()
+                    task.save()
+                    for planting in plantings:
+                        link = TaskLink(task=task, planting=planting, event_kind=series.event_kind)
+                        link.full_clean()
+                        link.save()
+                    if series.crop_id is not None:
+                        spec = TaskPlantingStart(
+                            task=task,
+                            crop_id=series.crop_id,
+                            variety_id=series.variety_id,
+                            area_id=series.area_id,
+                            label=series.label,
+                        )
+                        spec.full_clean()
+                        spec.save()
+            except IntegrityError as exc:
+                # SQLite reports this partial unique constraint by its columns, not its name.
+                if str(exc) != (
+                    "UNIQUE constraint failed: planner_plannedtask.series_id, "
+                    "planner_plannedtask.planned_date"
+                ):
+                    raise
+                # A concurrent generation created this occurrence first; skip it.
+                continue
+            created += 1
+    return created
+
+
+def ensure_month_occurrences(*, actor, year, month):
+    """Create the occurrences a calendar month view needs, one series at a time.
+
+    Each series is generated through its own short transactions; a locked database
+    raises OperationalError, which the view turns into a retryable response.
+    """
+    _outside_transaction(actor)
+    first, last = queries.month_bounds(year, month)
+    series_list = TaskSeries.objects.filter(start_date__lte=last).filter(
+        Q(end_date__isnull=True) | Q(end_date__gte=first)
+    )
+    for series in series_list:
+        ensure_occurrences(actor=actor, series=series, through_date=last)
+
+
+def _series_horizon(series, today):
+    """Generation runs through the end of the month of the start date or of today."""
+    today = today or timezone.localdate()
+    anchor = max(series.start_date, today)
+    return queries.month_bounds(anchor.year, anchor.month)[1]
+
+
+def _series_values(*, start_date, title, note, interval, unit, end_date, end_count, label):
+    """The series fields as they are validated and hashed, before any record is read."""
+    if not all(isinstance(text, str) for text in (title, note, label)):
+        raise ValidationError(_("Enter text, or leave this field blank."))
+    title = title.strip()
+    note = note.strip()
+    label = label.strip()
+    if not title and not note:
+        raise ValidationError(_("Enter a title or a note for this task."))
+    if type(interval) is not int or interval < 1:
+        raise ValidationError({"interval": _("Enter a whole number of at least 1.")})
+    if unit not in TaskSeries.Unit.values:
+        raise ValidationError({"unit": _("Choose a valid unit.")})
+    start = _date_value(start_date, "start_date")
+    end = _date_value(end_date, "end_date") if end_date is not None else None
+    if end is not None and end < start:
+        raise ValidationError({"end_date": _("Choose an end date on or after the start date.")})
+    if end_count is not None and (type(end_count) is not int or end_count < 1):
+        raise ValidationError({"end_count": _("Enter a whole number of at least 1.")})
+    if end is not None and end_count is not None:
+        raise ValidationError({"end_count": _("Set an end date or an end count, not both.")})
+    cleaned = {}
+    for field, value in (("title", title), ("label", label)):
+        try:
+            cleaned[field] = TaskSeries._meta.get_field(field).clean(value, None)
+        except ValidationError as exc:
+            raise ValidationError({field: exc}) from exc
+    return {
+        "start_date": start,
+        "title": cleaned["title"],
+        "note": note,
+        "interval": interval,
+        "unit": unit,
+        "end_date": end,
+        "end_count": end_count,
+        "label": cleaned["label"],
+    }
+
+
+def _spec_pk(value, field):
+    """A spec record as a pk; the form sends an instance, a caller may send a pk."""
+    if value is None:
+        return None
+    return _positive_id(getattr(value, "pk", value), {field: _("Choose a valid record.")})
+
+
+def _series_submission(
+    *,
+    start_date,
+    title,
+    note,
+    interval,
+    unit,
+    end_date,
+    end_count,
+    links,
+    crop,
+    variety,
+    area,
+    label,
+):
+    """Validate a series submission into the values and link template it hashes.
+
+    Record existence, cycle state and archive state are checked on write, inside the
+    transaction, so a retried submission still reaches its receipt; the rest is checked
+    here. A series links plantings under one shared event kind, or starts a planting —
+    never both.
+    """
+    values = _series_values(
+        start_date=start_date,
+        title=title,
+        note=note,
+        interval=interval,
+        unit=unit,
+        end_date=end_date,
+        end_count=end_count,
+        label=label,
+    )
+    normalized = _normalize_links(links)
+    for field, _target_pk in normalized:
+        if field != "planting":
+            raise ValidationError({"link": _("A series can only link plantings.")})
+    kinds = set(normalized.values())
+    if None in kinds:
+        raise ValidationError({"link": _("Choose an event type for the linked plantings.")})
+    if len(kinds) > 1:
+        raise ValidationError({"link": _("Choose one event type for all linked plantings.")})
+    values["event_kind"] = kinds.pop() if kinds else None
+    for field, value in (("crop", crop), ("variety", variety), ("area", area)):
+        values[f"{field}_id"] = _spec_pk(value, field)
+    if normalized and values["crop_id"] is not None:
+        raise ValidationError(_("Choose linked plantings or a planting to start, not both."))
+    if values["variety_id"] is not None and values["crop_id"] is None:
+        raise ValidationError(
+            {"variety": _("Choose a variety of the selected crop, or leave it blank.")}
+        )
+    return values, normalized
+
+
+def _validate_spec(series, previous):
+    """Validate a series' spec records against the associations it already had."""
+    _check_spec(series.crop_id, series.variety_id, series.area_id, previous)
+
+
+def _check_spec(crop_id, variety_id, area_id, previous):
+    """The spec's records must exist, belong to the crop, and not be newly archived.
+
+    Mirrors _resolve_links: an association the record already had may stay archived.
+    Runs inside the write, after the receipt check, so a retry still reaches its receipt.
+    """
+    errors = {}
+    crop = None
+    if crop_id is not None:
+        try:
+            crop = Crop.objects.get(pk=crop_id)
+        except Crop.DoesNotExist:
+            errors["crop"] = _("Choose a valid record.")
+        else:
+            if crop.is_archived and previous["crop_id"] != crop_id:
+                errors["crop"] = _("Choose an active crop for a new association.")
+    if variety_id is not None:
+        try:
+            variety = Variety.objects.get(pk=variety_id)
+        except Variety.DoesNotExist:
+            errors["variety"] = _("Choose a valid record.")
+        else:
+            changed = previous["variety_id"] != variety_id
+            if crop is None or variety.crop_id != crop_id:
+                errors["variety"] = _("Choose a variety of the selected crop, or leave it blank.")
+            elif changed and (variety.is_archived or crop.is_archived):
+                errors["variety"] = _("Choose an active variety for a new association.")
+    if area_id is not None:
+        try:
+            validate_area_assignment(area_id, previous["area_id"])
+        except ValidationError as exc:
+            errors.update(exc.error_dict)
+    if errors:
+        raise ValidationError(errors)
+
+
+def _series_receipt(key, actor, fingerprint):
+    """The series a replay of this key returns; series receipts read the series column."""
+    receipt = PlannerSubmission.objects.filter(key=key).first()
+    return receipts.accepted_target(
+        receipt,
+        actor.pk,
+        digest=fingerprint,
+        kind="series",
+        target="series",
+        conflict=PlannerConflict(
+            _("This save key was already used with different content. Nothing was overwritten.")
+        ),
+        deleted=PlannerConflict(_("This record was deleted. It was not recreated.")),
+    )
+
+
+def _rewrite_occurrences(series, resolved, today, rule_changed):
+    """Apply an edited series to its future uncompleted occurrences.
+
+    Past and completed occurrences always keep their snapshot. A changed recurrence
+    rule deletes the future uncompleted occurrences — their links and spec cascade —
+    so ensure_occurrences can re-place them; a content change rewrites those
+    occurrences in place, keeping their planned dates.
+    """
+    occurrences = PlannedTask.objects.filter(
+        series_id=series.pk, planned_date__gte=today, completed_on__isnull=True
+    )
+    if rule_changed:
+        occurrences.delete()
+        return
+    plantings = [target for target, _kind in resolved.values()]
+    for task in occurrences:
+        task.title = series.title
+        task.note = series.note
+        task.full_clean()
+        task.save()
+        task.links.all().delete()
+        for planting in plantings:
+            link = TaskLink(task=task, planting=planting, event_kind=series.event_kind)
+            link.full_clean()
+            link.save()
+        # The spec follows the series' mode: replaced, or removed when the series now
+        # links plantings instead of starting one.
+        TaskPlantingStart.objects.filter(task_id=task.pk).delete()
+        if series.crop_id is not None:
+            spec = TaskPlantingStart(
+                task=task,
+                crop_id=series.crop_id,
+                variety_id=series.variety_id,
+                area_id=series.area_id,
+                label=series.label,
+            )
+            spec.full_clean()
+            spec.save()
+
+
+def _save_series(
+    *, actor, action, pk, values, links, submission_key, expected_updated_at, today=None
+):
+    """One receipted writer for series create and edit, mirroring _save_task.
+
+    An edit also rewrites the series' future uncompleted occurrences inside this same
+    transaction, so a replay never repeats the rewrite and a crash cannot leave half an
+    edit behind; only the generation of new dates runs after the commit, in
+    ensure_occurrences, which the receipted writers must not wrap.
+    """
+    _outside_transaction(actor)
+    if pk is not None:
+        pk = _positive_id(pk)
+        receipts.version_token(expected_updated_at)
+    key = receipts.submission_key(submission_key)
+    fingerprint = _fingerprint("series", action, pk, expected_updated_at, values, links)
+    with transaction.atomic(), validated_write():
+        _active_actor(actor)
+        retry = _series_receipt(key, actor, fingerprint)
+        if retry is not None:
+            return SeriesResult(retry, replayed=True)
+        series = (
+            _current(
+                TaskSeries,
+                pk,
+                expected_updated_at,
+                missing=_("This series no longer exists. Reload the calendar."),
+                changed=_(
+                    "This series changed while the form was open. Reload it before saving again."
+                ),
+            )
+            if pk is not None
+            else TaskSeries(submission_key=key)
+        )
+        previous = {field: getattr(series, field) for field in ("crop_id", "variety_id", "area_id")}
+        if pk is not None:
+            previous_links = {
+                ("planting", planting_pk)
+                for planting_pk in series.plantings.values_list("pk", flat=True)
+            }
+            rule_changed = any(
+                getattr(series, field) != values[field]
+                for field in ("start_date", "interval", "unit", "end_date", "end_count")
+            )
+        else:
+            previous_links = set()
+            rule_changed = False
+        for field, value in values.items():
+            setattr(series, field, value)
+        _validate_spec(series, previous)
+        resolved = _resolve_links(links, previous_links)
+        series.full_clean()
+        series.save()
+        series.plantings.set([target for target, _kind in resolved.values()])
+        if pk is not None:
+            _rewrite_occurrences(series, resolved, today or timezone.localdate(), rule_changed)
+        receipt = PlannerSubmission(
+            key=key,
+            author=actor,
+            kind="series",
+            payload_sha256=fingerprint,
+            series=series,
+        )
+        receipt.full_clean()
+        receipt.save()
+        return SeriesResult(series)
+
+
+def create_series(
+    *,
+    actor,
+    start_date,
+    title="",
+    note="",
+    interval=1,
+    unit=TaskSeries.Unit.WEEKS,
+    end_date=None,
+    end_count=None,
+    links=(),
+    crop=None,
+    variety=None,
+    area=None,
+    label="",
+    submission_key=None,
+    today=None,
+):
+    """Write a recurring task and generate its occurrences through this month."""
+    values, normalized = _series_submission(
+        start_date=start_date,
+        title=title,
+        note=note,
+        interval=interval,
+        unit=unit,
+        end_date=end_date,
+        end_count=end_count,
+        links=links,
+        crop=crop,
+        variety=variety,
+        area=area,
+        label=label,
+    )
+    result = _save_series(
+        actor=actor,
+        action="create",
+        pk=None,
+        values=values,
+        links=normalized,
+        submission_key=submission_key,
+        expected_updated_at=None,
+    )
+    # Generation runs after the write committed; on a replay it heals a generation the
+    # first attempt was interrupted before, and it is idempotent either way.
+    ensure_occurrences(
+        actor=actor, series=result.record, through_date=_series_horizon(result.record, today)
+    )
+    return result
+
+
+def edit_series(
+    *,
+    actor,
+    pk,
+    start_date,
+    title="",
+    note="",
+    interval=1,
+    unit=TaskSeries.Unit.WEEKS,
+    end_date=None,
+    end_count=None,
+    links=(),
+    crop=None,
+    variety=None,
+    area=None,
+    label="",
+    submission_key=None,
+    expected_updated_at,
+    today=None,
+):
+    """Edit a series; its future uncompleted occurrences follow, the rest keep their snapshot."""
+    values, normalized = _series_submission(
+        start_date=start_date,
+        title=title,
+        note=note,
+        interval=interval,
+        unit=unit,
+        end_date=end_date,
+        end_count=end_count,
+        links=links,
+        crop=crop,
+        variety=variety,
+        area=area,
+        label=label,
+    )
+    result = _save_series(
+        actor=actor,
+        action="edit",
+        pk=pk,
+        values=values,
+        links=normalized,
+        submission_key=submission_key,
+        expected_updated_at=expected_updated_at,
+        today=today,
+    )
+    ensure_occurrences(
+        actor=actor, series=result.record, through_date=_series_horizon(result.record, today)
+    )
+    return result
+
+
+def delete_series(*, actor, pk, expected_updated_at, today=None):
+    """Delete a series: future uncompleted occurrences go, the rest become one-off tasks."""
+    _outside_transaction(actor)
+    version = receipts.version_token(expected_updated_at)
+    today = today or timezone.localdate()
+    with transaction.atomic(), validated_write():
+        _active_actor(actor)
+        series = _current(
+            TaskSeries,
+            _positive_id(pk, _("Choose a valid series.")),
+            version,
+            missing=_("This series no longer exists. Reload the calendar."),
+            changed=_(
+                "This series changed while the form was open. Reload it before saving again."
+            ),
+        )
+        # Future uncompleted occurrences are deleted with their links and spec.
+        PlannedTask.objects.filter(
+            series_id=series.pk, planned_date__gte=today, completed_on__isnull=True
+        ).delete()
+        # Past and completed occurrences keep their snapshots as standalone one-off tasks.
+        PlannedTask.objects.filter(series_id=series.pk).update(series=None)
+        series.delete()

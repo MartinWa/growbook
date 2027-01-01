@@ -13,6 +13,8 @@
       {% if panel.item.event_note %}<div class="calendar-panel-note">{{ panel.item.event_note|linebreaks }}</div>{% endif %}
       {% if panel.item.task_note %}<div class="calendar-panel-note">{{ panel.item.task_note|linebreaks }}</div>{% endif %}
       {% if panel.item.task %}
+      {% if panel.item.task.series_id %}{% with series=panel.item.task.series %}<p class="calendar-panel-meta">{% if series.unit == 'days' %}{% blocktranslate count n=series.interval %}Repeats every {{ n }} day{% plural %}Repeats every {{ n }} days{% endblocktranslate %}{% elif series.unit == 'weeks' %}{% blocktranslate count n=series.interval %}Repeats every {{ n }} week{% plural %}Repeats every {{ n }} weeks{% endblocktranslate %}{% else %}{% blocktranslate count n=series.interval %}Repeats every {{ n }} month{% plural %}Repeats every {{ n }} months{% endblocktranslate %}{% endif %}</p>{% endwith %}{% endif %}
+      {% if panel.item.task.started_planting_id %}<p class="calendar-panel-meta">{% translate 'Started planting' %}: <a href="{{ panel.item.task.started_planting.get_absolute_url }}">{{ panel.item.task.started_planting }}</a></p>{% endif %}
       {% if panel.item.task.completed_on %}<p class="calendar-panel-meta">{% blocktranslate with planned=panel.item.task_planned_date|date:'DATE_FORMAT' %}Planned for {{ planned }}{% endblocktranslate %}</p>{% endif %}
       {% if retry_form %}
       <form class="calendar-panel-done" method="post" action="{% url 'planner:task-complete' panel.item.task.pk %}">

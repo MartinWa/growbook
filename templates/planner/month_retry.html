@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% load i18n %}
+{% block title %}{% translate 'Calendar' %} · GrowBook{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>{% translate 'Calendar' %}</h1>
+  <p role="alert">{% translate 'The calendar could not be loaded. Reload the page and try again.' %}</p>
+  <p><a class="btn btn-outline" href="{{ retry_url }}">{% translate 'Reload the calendar' %}</a></p>
+</section>
+{% endblock %}

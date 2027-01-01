@@ -104,6 +104,9 @@ harvest end and other milestones. Each member of a batch has its own events.
 - Events appear in the [calendar](calendar.md#what-appears).
 - Starting a planting while writing a diary observation can record its first event in the
   same save; see [Diary](diary.md#planting-actions-while-writing).
+- Ticking a calendar task can start a new planting instead of recording events on linked
+  ones: a new cycle, ongoing from the day the task was ticked; see
+  [Calendar](calendar.md#to-do).
 
 ## Filtering and history
 

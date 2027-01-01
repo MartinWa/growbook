@@ -134,3 +134,91 @@ def test_the_event_kind_backfill_gives_legacy_planting_links_the_other_kind():
         assert link_model.objects.get(pk=plain_link.pk).event_kind is None
     finally:
         MigrationExecutor(connection).migrate(latest)
+
+
+def test_the_series_migration_keeps_tasks_and_enforces_one_occurrence_per_date():
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    before = [("planner", "0005_backfill_tasklink_event_kind")]
+    try:
+        executor.migrate(before)
+        apps = executor.loader.project_state(before).apps
+        task = apps.get_model("planner", "PlannedTask").objects.create(
+            planned_date=date(2026, 5, 10), title="Synthetic kept task"
+        )
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(latest)
+        apps = executor.loader.project_state(latest).apps
+        task_model = apps.get_model("planner", "PlannedTask")
+        # The plain task survives with the new nullable columns empty.
+        kept = task_model.objects.get(pk=task.pk)
+        assert (kept.series_id, kept.started_planting_id) == (None, None)
+        # The new tables exist and accept rows.
+        crop = apps.get_model("garden", "Crop").objects.create(
+            name="Synthetic tomato", name_key="synthetic tomato"
+        )
+        series = apps.get_model("planner", "TaskSeries").objects.create(
+            start_date=date(2026, 5, 4), title="Synthetic series", interval=1, unit="weeks"
+        )
+        occurrence = task_model.objects.create(
+            series=series, planned_date=date(2026, 5, 11), title="Synthetic occurrence"
+        )
+        apps.get_model("planner", "TaskPlantingStart").objects.create(
+            task=occurrence, crop=crop, label="Synthetic batch"
+        )
+        # One row per (series, planned_date).
+        with pytest.raises(IntegrityError), transaction.atomic():
+            task_model.objects.create(
+                series=series, planned_date=date(2026, 5, 11), title="Synthetic duplicate"
+            )
+        # One-off tasks (null series) on the same date stay allowed.
+        task_model.objects.create(planned_date=date(2026, 5, 11), title="Synthetic one-off")
+        task_model.objects.create(planned_date=date(2026, 5, 11), title="Synthetic other one-off")
+    finally:
+        MigrationExecutor(connection).migrate(latest)
+
+
+def test_the_series_migration_reverse_removes_only_series_receipts():
+    executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
+    before = [("planner", "0005_backfill_tasklink_event_kind")]
+    try:
+        executor.migrate(before)
+        executor = MigrationExecutor(connection)
+        executor.migrate(latest)
+        apps = executor.loader.project_state(latest).apps
+        author = apps.get_model("core", "User").objects.create(username="synthetic-series-receipt")
+        task = apps.get_model("planner", "PlannedTask").objects.create(
+            planned_date=date(2026, 5, 10), title="Synthetic kept task"
+        )
+        series = apps.get_model("planner", "TaskSeries").objects.create(
+            start_date=date(2026, 5, 4), title="Synthetic series", interval=1, unit="weeks"
+        )
+        submissions = apps.get_model("planner", "PlannerSubmission")
+        task_key, tick_key, series_key = uuid4(), uuid4(), uuid4()
+        for kind, key in (("task", task_key), ("tick", tick_key)):
+            submissions.objects.create(
+                key=key,
+                author=author,
+                kind=kind,
+                task=task,
+                payload_sha256="3" * 64,
+            )
+        submissions.objects.create(
+            key=series_key,
+            author=author,
+            kind="series",
+            series=series,
+            payload_sha256="4" * 64,
+        )
+
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        apps = executor.loader.project_state(before).apps
+        submissions = apps.get_model("planner", "PlannerSubmission")
+        assert submissions.objects.filter(key=task_key).exists()
+        assert submissions.objects.filter(key=tick_key).exists()
+        assert not submissions.objects.filter(key=series_key).exists()
+    finally:
+        MigrationExecutor(connection).migrate(latest)
